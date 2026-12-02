@@ -13,6 +13,8 @@ export interface PluginOptions {
   readonly sensitivePatterns: readonly string[]
   /** Escalate `allow` to `ask` for reads/edits of sensitive files inside registered repositories. */
   readonly guardSensitiveFiles: boolean
+  /** After `/repo add`, ask OpenCode for the agent's access to the new repository (OpenCode's prompt decides). */
+  readonly requestAccessOnAdd: boolean
   /** Maximum patch bytes returned by a diff. */
   readonly diffMaxBytes: number
   /** Timeout for each Git invocation. */
@@ -22,11 +24,18 @@ export interface PluginOptions {
 export const DEFAULT_OPTIONS: PluginOptions = Object.freeze({
   sensitivePatterns: Object.freeze([]),
   guardSensitiveFiles: true,
+  requestAccessOnAdd: true,
   diffMaxBytes: 48 * 1024,
   gitTimeoutMs: 10_000,
 })
 
-const KNOWN = new Set(["sensitivePatterns", "guardSensitiveFiles", "diffMaxBytes", "gitTimeoutMs"])
+const KNOWN = new Set([
+  "sensitivePatterns",
+  "guardSensitiveFiles",
+  "requestAccessOnAdd",
+  "diffMaxBytes",
+  "gitTimeoutMs",
+])
 
 function boundedInteger(value: unknown, name: string, min: number, max: number): number {
   if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max)
@@ -54,6 +63,12 @@ export function parseOptions(raw: Readonly<Record<string, unknown>> | undefined)
       throw new TypeError(`multi-repo-workspace option "guardSensitiveFiles" must be a boolean.`)
     guardSensitiveFiles = raw["guardSensitiveFiles"]
   }
+  let requestAccessOnAdd = DEFAULT_OPTIONS.requestAccessOnAdd
+  if (raw["requestAccessOnAdd"] !== undefined) {
+    if (typeof raw["requestAccessOnAdd"] !== "boolean")
+      throw new TypeError(`multi-repo-workspace option "requestAccessOnAdd" must be a boolean.`)
+    requestAccessOnAdd = raw["requestAccessOnAdd"]
+  }
   const diffMaxBytes =
     raw["diffMaxBytes"] === undefined
       ? DEFAULT_OPTIONS.diffMaxBytes
@@ -62,5 +77,5 @@ export function parseOptions(raw: Readonly<Record<string, unknown>> | undefined)
     raw["gitTimeoutMs"] === undefined
       ? DEFAULT_OPTIONS.gitTimeoutMs
       : boundedInteger(raw["gitTimeoutMs"], "gitTimeoutMs", 1000, 120_000)
-  return Object.freeze({ sensitivePatterns, guardSensitiveFiles, diffMaxBytes, gitTimeoutMs })
+  return Object.freeze({ sensitivePatterns, guardSensitiveFiles, requestAccessOnAdd, diffMaxBytes, gitTimeoutMs })
 }

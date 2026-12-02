@@ -26,7 +26,7 @@ WORKSPACE = "/projects/my-workspace"
 MODEL_PORT = 47950
 
 FINAL_ANSWER = (
-    "All three repositories are registered, and I'll keep each change in its own repository:\n\n"
+    "I read frontend's AGENTS.md and backend's handler. Each change stays in its own repository:\n\n"
     "1. shared-library: add `displayName?: string` to `User` in src/user.ts\n"
     "2. backend: accept and persist `displayName` in internal/users (branch develop)\n"
     "3. frontend: add the field to ProfileForm, following its AGENTS.md (react-hook-form + shared zod schema)\n\n"
@@ -35,6 +35,7 @@ FINAL_ANSWER = (
 
 SCRIPT = [
     {"tool": "workspace_repo_instructions", "args": {"name": "frontend"}},
+    {"tool": "read", "args": {"path": "/projects/backend/internal/users/handler.go"}},
     {"text": FINAL_ANSWER},
 ]
 
@@ -151,12 +152,25 @@ def main(out):
     try:
         term.wait_for("Ask anything", timeout=60)
         rec.idle(1.2)
-        for path, desc in [("../frontend", "React web app"), ("../backend", "REST API"), ("../shared-library", "Shared types")]:
-            rec.type(f'/repo add {path} --description "{desc}"')
+        right = "\x1b[C"
+        for path, desc, answer in [
+            ("../frontend", "React web app", "always"),
+            ("../backend", "REST API", "no-access"),
+            ("../shared-library", "Shared types", "always"),
+        ]:
+            flag = " --no-access" if answer == "no-access" else ""
+            rec.type(f'/repo add {path} --description "{desc}"{flag}')
             rec.idle(0.3)
             rec.enter()
+            if answer == "always":
+                # OpenCode's own permission prompt, raised by the access request after registration.
+                rec.until("Permission required")
+                rec.idle(1.6)
+                term.send(right)  # Allow once -> Always allow
+                rec.idle(0.9)
+                term.send("\r")
             rec.until(f"Registered repository \"{path[3:]}\"")
-            rec.idle(1.0)
+            rec.idle(1.4)
         rec.type("/repo list")
         rec.idle(0.3)
         rec.enter()
@@ -171,9 +185,10 @@ def main(out):
             rec.renderer.render(term.screen).save("/tmp/claude-0/demo/perm.png")
             print(term.text())
             return
-        rec.until(os.environ.get("DEMO_PERMISSION_TEXT", "Allow once"), timeout=60)
-        rec.idle(2.5)
-        term.send(os.environ.get("DEMO_ALLOW_KEY", "\r"))
+        # frontend was approved with "Always allow": no prompt. backend was added with --no-access: OpenCode asks.
+        rec.until("Permission required", timeout=60)
+        rec.idle(3.0)
+        term.send("\r")  # Allow once
         rec.until("Shall I start", timeout=60)
         rec.idle(5.0)
         save_gif(rec.frames, out)

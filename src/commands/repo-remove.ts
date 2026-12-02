@@ -10,5 +10,7 @@ export async function repoRemove(context: CommandContext, tokens: readonly strin
   return [
     `Unregistered repository "${removed.name}" (${removed.path}).`,
     "The repository itself was not modified.",
+    'Approvals you saved in OpenCode with "Always allow" are OpenCode\'s and stay in place; review or revoke them with',
+    "`opencode api permission.saved.list` and `opencode api permission.saved.remove --param id=<id>`.",
   ].join("\n")
 }

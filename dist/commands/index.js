@@ -6,6 +6,7 @@ import { clamp } from "../reports.js";
 import { displayValue } from "../utils/display.js";
 import { WorkspaceError, describeError, isWorkspaceError } from "../utils/errors.js";
 import { tokenize } from "./parser.js";
+import { repoAccess } from "./repo-access.js";
 import { repoAdd } from "./repo-add.js";
 import { repoDiff } from "./repo-diff.js";
 import { repoHelp } from "./repo-help.js";
@@ -24,6 +25,8 @@ const HANDLERS = {
     diff: repoDiff,
     info: repoInfo,
     trust: repoTrust,
+    access: repoAccess,
+    grant: repoAccess,
 };
 export async function runRepoCommand(context, argumentText) {
     let subcommand = "help";

@@ -30,10 +30,15 @@ async function setup(): Promise<{ host: FakeHost; base: string; root: string; ba
 }
 
 describe("registration does not authorize filesystem access", () => {
-  it("adding a repository makes no permission decision and asks for nothing", async () => {
+  it("adding a repository makes no permission decision itself (it can only ask OpenCode)", async () => {
     const env = await setup()
     try {
-      assert.equal(env.host.assertions.length, 0, "registration must not call permission.assert")
+      assert.equal(env.host.assertions.length, 0, "registration must not assert on the agent's behalf")
+      // The only permission interaction is a request that OpenCode resolves (see access-requests.test.ts).
+      assert.deepEqual(
+        [...new Set(env.host.requests.map((request) => request.action))],
+        ["external_directory", "read", "edit"],
+      )
       // The host interface offers no way to write permission rules; the plugin registers no allow rule anywhere.
       const surface = Object.keys(env.host as unknown as Record<string, unknown>)
       assert.ok(!surface.some((key) => /reply|permissions?Rules|setPermission/i.test(key)))

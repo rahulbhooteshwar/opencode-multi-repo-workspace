@@ -10,6 +10,7 @@ import path from "node:path"
 import type {
   CommandDefinition,
   PermissionAssertion,
+  PermissionOutcome,
   PermissionEvaluationEvent,
   PluginHost,
   Registration,
@@ -102,6 +103,9 @@ export class FakeHost implements PluginHost {
   readonly messages: SyntheticMessage[] = []
   readonly logs: string[] = []
   decide: PermissionDecider = () => undefined
+  readonly requests: PermissionAssertion[] = []
+  /** Simulated OpenCode answer for `requestPermission` (default: allowed by rules, no prompt). */
+  answer: (input: PermissionAssertion) => PermissionOutcome = () => ({ granted: true, decision: "rule" })
   disposed = 0
 
   constructor(directory: string, options: Record<string, unknown> = {}, projectDirectory?: string) {
@@ -140,6 +144,10 @@ export class FakeHost implements PluginHost {
   async assertPermission(input: PermissionAssertion): Promise<void> {
     this.assertions.push(input)
     await this.decide(input)
+  }
+  requestPermission(input: PermissionAssertion): Promise<PermissionOutcome> {
+    this.requests.push(input)
+    return Promise.resolve(this.answer(input))
   }
   postMessage(message: SyntheticMessage): Promise<void> {
     this.messages.push(message)

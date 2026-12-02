@@ -8,13 +8,16 @@
  * 4. optionally, an escalate-only permission hook for sensitive files.
  *
  * It never edits permission rules, never replies to permission requests,
- * and never turns `ask` or `deny` into `allow`.
+ * and never turns `ask` or `deny` into `allow`. Access to a repository is only
+ * ever *requested* (`/repo add`, `/repo access`) through `permission.assert`,
+ * so OpenCode's rules and the user's answer decide.
  */
 import { lstat } from "node:fs/promises";
 import path from "node:path";
 import { runRepoCommand } from "./commands/index.js";
 import { GitClient } from "./git/git-client.js";
 import { parseOptions } from "./options.js";
+import { formatAccessReport, requestRepositoryAccess } from "./permissions/access.js";
 import { createSensitiveGuard } from "./permissions/sensitive-guard.js";
 import { canonicalize, isWithin } from "./security/path-validator.js";
 import { SensitiveFileMatcher } from "./security/sensitive-files.js";
@@ -124,9 +127,14 @@ export async function setupWorkspacePlugin(host) {
     try {
         registrations.push(await host.registerCommand({
             name: "repo",
-            description: "manage the multi-repo workspace: add, list, remove, status, diff, info, trust, help",
+            description: "manage the multi-repo workspace: add, list, remove, status, diff, info, access, trust, help",
             execute: async ({ sessionID, text }) => {
-                const outcome = await runRepoCommand({ registry, deps: reportDeps() }, text);
+                const outcome = await runRepoCommand({
+                    registry,
+                    deps: reportDeps(),
+                    requestAccessOnAdd: options.requestAccessOnAdd,
+                    requestAccess: async (target, reason) => formatAccessReport(target, await requestRepositoryAccess(host, sessionID, target, reason)),
+                }, text);
                 cache.invalidate();
                 await host.postMessage({
                     sessionID,

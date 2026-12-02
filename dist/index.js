@@ -1,3 +1,16 @@
+/**
+ * OpenCode v2 server plugin entry point.
+ *
+ * `opencode plugin add github:rahulbhooteshwar/opencode-multi-repo-workspace`
+ * installs this package; OpenCode imports the default export and calls
+ * `setup(ctx)` with the official `@opencode/plugin` Context.
+ *
+ * This file is the only place that touches the OpenCode API directly. It adapts
+ * the Context to the narrow `PluginHost` interface (see src/host.ts), and every
+ * adapter is type-checked against `@opencode/plugin` 2.x. `@opencode/plugin` is
+ * imported for types only, so the installed package has no runtime dependencies.
+ */
+import { randomUUID } from "node:crypto";
 import { PLUGIN_ID, setupWorkspacePlugin } from "./plugin.js";
 export function createHost(ctx) {
     return {
@@ -72,6 +85,60 @@ export function createHost(ctx) {
             ...(input.metadata !== undefined ? { metadata: { ...input.metadata } } : {}),
             ...(input.source !== undefined ? { source: { ...input.source } } : {}),
         }),
+        requestPermission: async (input) => {
+            // Observe OpenCode's own permission events to learn whether a prompt was shown and how the user answered.
+            const token = randomUUID();
+            const controller = new AbortController();
+            let requestID;
+            let reply;
+            let replied = () => undefined;
+            const repliedPromise = new Promise((resolve) => (replied = resolve));
+            const listening = (async () => {
+                try {
+                    for await (const event of ctx.event.subscribe({
+                        types: ["permission.asked", "permission.replied"],
+                        signal: controller.signal,
+                    })) {
+                        if (event.type === "permission.asked") {
+                            const meta = event.data.metadata;
+                            if (event.data.sessionID === input.sessionID && meta?.["requestToken"] === token)
+                                requestID = event.data.id;
+                        }
+                        else if (requestID !== undefined && event.data.requestID === requestID) {
+                            reply = event.data.reply;
+                            replied();
+                        }
+                    }
+                }
+                catch {
+                    // Aborted, or the event stream is unavailable: fall back to `approved`/`reject` below.
+                }
+            })();
+            try {
+                await ctx.permission.assert({
+                    sessionID: input.sessionID,
+                    ...(input.agent !== undefined ? { agent: input.agent } : {}),
+                    action: input.action,
+                    resources: [...input.resources],
+                    ...(input.save !== undefined ? { save: [...input.save] } : {}),
+                    metadata: { ...input.metadata, requestToken: token },
+                });
+                if (requestID === undefined)
+                    return { granted: true, decision: "rule" };
+                await Promise.race([repliedPromise, new Promise((resolve) => setTimeout(resolve, 1000))]);
+                return { granted: true, decision: reply === "always" ? "always" : reply === "once" ? "once" : "approved" };
+            }
+            catch (error) {
+                const message = error instanceof Error ? error.message : String(error);
+                if (requestID !== undefined)
+                    return { granted: false, decision: "reject", message };
+                return { granted: false, decision: "deny", message };
+            }
+            finally {
+                controller.abort();
+                await listening;
+            }
+        },
         postMessage: async (message) => {
             await ctx.session.synthetic({
                 sessionID: message.sessionID,

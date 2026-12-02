@@ -77,10 +77,13 @@ function freePort() {
   })
 }
 
-/** OpenAI-compatible streaming mock that replays a script of tool calls and texts. */
-function startMockModel(port, script) {
+/**
+ * OpenAI-compatible streaming mock. `scripts` maps a substring of the session's first user prompt to the tool calls and
+ * texts to replay for that session, so separate sessions stay independent.
+ */
+function startMockModel(port, scripts) {
   const requests = []
-  let step = 0
+  const steps = new Map()
   const server = http.createServer((req, res) => {
     let body = ""
     req.on("data", (chunk) => (body += chunk))
@@ -92,9 +95,13 @@ function startMockModel(port, script) {
       }
       const request = JSON.parse(body)
       requests.push(request)
-      // Auxiliary requests without tools (e.g. title generation) do not consume the script.
+      // Auxiliary requests without tools (e.g. title generation) do not consume a script.
       const agentLoop = Array.isArray(request.tools) && request.tools.length > 0
-      const next = agentLoop ? (script[step++] ?? { text: "done" }) : { text: "E2E session" }
+      const prompt = JSON.stringify(request.messages.filter((message) => message.role === "user"))
+      const key = Object.keys(scripts).find((candidate) => prompt.includes(candidate))
+      const step = key === undefined ? 0 : (steps.get(key) ?? 0)
+      if (agentLoop && key !== undefined) steps.set(key, step + 1)
+      const next = agentLoop && key !== undefined ? (scripts[key][step] ?? { text: "done" }) : { text: "E2E session" }
       res.writeHead(200, { "content-type": "text/event-stream" })
       const base = { id: `c${step}`, object: "chat.completion.chunk", created: 1, model: "mock" }
       const send = (payload) => res.write(`data: ${JSON.stringify({ ...base, ...payload })}\n\n`)
@@ -229,27 +236,40 @@ async function main() {
       check(globalConfig.includes(installSpec), "the plugin was added to the global OpenCode configuration")
     }
 
-    mock = await startMockModel(modelPort, [
-      { tool: "workspace_repos", args: {} },
-      { tool: "workspace_repo_status", args: { name: "backend" } },
-      { tool: "read", args: { path: path.join(base, "backend", "README.md") } },
-      { text: "finished" },
-    ])
-
-    serverProcess = spawn(bin, ["serve", "--port", String(serverPort), "--hostname", "127.0.0.1", "--print-logs"], {
-      cwd: workspace,
-      env,
-      stdio: ["ignore", "pipe", "pipe"],
+    mock = await startMockModel(modelPort, {
+      "inspect the backend": [
+        { tool: "workspace_repos", args: {} },
+        { tool: "workspace_repo_status", args: { name: "backend" } },
+        { tool: "read", args: { path: path.join(base, "frontend", "README.md") } },
+        { tool: "read", args: { path: path.join(base, "backend", "README.md") } },
+        { text: "finished" },
+      ],
+      // Second session: the remembered approval must still apply.
+      "read the frontend guidelines": [
+        { tool: "read", args: { path: path.join(base, "frontend", "AGENTS.md") } },
+        { text: "finished again" },
+      ],
     })
+
     let logs = ""
-    serverProcess.stdout.on("data", (chunk) => (logs += chunk))
-    serverProcess.stderr.on("data", (chunk) => (logs += chunk))
     let password
-    for (let i = 0; i < 120 && !password; i++) {
-      password = /server password (\S+)/.exec(logs)?.[1]
-      if (!password) await sleep(250)
+    const startServer = async () => {
+      logs = ""
+      password = undefined
+      serverProcess = spawn(bin, ["serve", "--port", String(serverPort), "--hostname", "127.0.0.1", "--print-logs"], {
+        cwd: workspace,
+        env,
+        stdio: ["ignore", "pipe", "pipe"],
+      })
+      serverProcess.stdout.on("data", (chunk) => (logs += chunk))
+      serverProcess.stderr.on("data", (chunk) => (logs += chunk))
+      for (let i = 0; i < 120 && !password; i++) {
+        password = /server password (\S+)/.exec(logs)?.[1]
+        if (!password) await sleep(250)
+      }
+      if (!password) fail(`server did not start:\n${logs.slice(-2000)}`)
     }
-    if (!password) fail(`server did not start:\n${logs.slice(-2000)}`)
+    await startServer()
 
     const api = async (method, route, body) => {
       const url = new URL(`http://127.0.0.1:${serverPort}/api${route}`)
@@ -296,18 +316,42 @@ async function main() {
 
     // 2. Commands.
     const session = (await api("POST", "/session", {})).data.id
-    const command = async (text) => {
+    const command = async (text, onPermission) => {
       const before = (await api("GET", `/session/${session}/inbox`)).data.length
-      await api("POST", `/session/${session}/command`, { name: "repo", text })
+      const posted = api("POST", `/session/${session}/command`, { name: "repo", text })
+      if (onPermission) await onPermission()
+      await posted
       const inbox = await until(`output of /repo ${text}`, async () => {
         const items = (await api("GET", `/session/${session}/inbox`)).data
         return items.length > before ? items : undefined
       })
       return inbox[inbox.length - 1].payload
     }
-    for (const name of ["frontend", "backend", "shared-library"]) {
-      const out = await command(`add ../${name}`)
-      check(out.text.includes(`Registered repository "${name}"`), `/repo add ../${name}`, out.text)
+    // frontend: /repo add asks OpenCode for access; answer "Always allow" in OpenCode's own prompt.
+    let addAsk
+    const addFrontend = await command("add ../frontend", async () => {
+      addAsk = await until("the access prompt after /repo add", async () =>
+        (await api("GET", `/session/${session}/permission`)).data.find(
+          (request) => request.action === "external_directory" && request.metadata?.plugin === "multi-repo-workspace",
+        ),
+      )
+      await api("POST", `/session/${session}/permission/${addAsk.id}/reply`, { decision: "always" })
+    })
+    check(
+      addAsk.resources[0] === `${path.join(base, "frontend")}/*` && addAsk.save?.[0] === addAsk.resources[0],
+      "/repo add ../frontend raised OpenCode's external_directory prompt for <repo>/*",
+      JSON.stringify(addAsk),
+    )
+    check(
+      addFrontend.text.includes('Registered repository "frontend"') &&
+        addFrontend.text.includes("Always allow — remembered by OpenCode for this project"),
+      "/repo add reports that OpenCode remembered the approval",
+      addFrontend.text,
+    )
+    // backend and shared-library: registered without requesting access.
+    for (const name of ["backend", "shared-library"]) {
+      const out = await command(`add ../${name} --no-access`)
+      check(out.text.includes(`Registered repository "${name}"`), `/repo add ../${name} --no-access`, out.text)
     }
     const list = await command("list")
     check(
@@ -376,14 +420,14 @@ async function main() {
     )
     await api("POST", `/session/${session}/permission/${pluginAsk.id}/reply`, { decision: "once" })
 
-    const readAsk = await until("permission prompt for the built-in read", async () =>
+    const readAsk = await until("permission prompt for the built-in read of backend", async () =>
       (await api("GET", `/session/${session}/permission`)).data.find(
         (request) => request.action === "external_directory" && request.id !== pluginAsk.id,
       ),
     )
     check(
       readAsk.metadata?.plugin === undefined,
-      "built-in read of a registered repository still requires its own approval (registration granted nothing)",
+      "built-in read of backend (registered with --no-access) still requires approval: registration granted nothing",
       JSON.stringify(readAsk),
     )
     await api("POST", `/session/${session}/permission/${readAsk.id}/reply`, { decision: "reject" })
@@ -393,10 +437,11 @@ async function main() {
         message.type === "assistant" ? message.content.filter((part) => part.type === "tool") : [],
       )
     // A rejected permission ends the step; wait until the read call reaches a terminal state.
+    const settled = (part) => part.state?.status !== "running" && part.state?.status !== "pending"
     const tools = await until("the rejected read to settle", async () => {
       const parts = await toolParts()
-      const read = parts.find((part) => part.name === "read")
-      return read && read.state?.status !== "running" && read.state?.status !== "pending" ? parts : undefined
+      const reads = parts.filter((part) => part.name === "read")
+      return reads.length === 2 && reads.every(settled) ? parts : undefined
     })
     const byName = (name) => tools.find((part) => part.name === name)
     check(byName("workspace_repos")?.state?.status === "completed", "workspace_repos completed")
@@ -405,8 +450,57 @@ async function main() {
       statusTool?.state?.status === "completed" && JSON.stringify(statusTool.state.content).includes("Branch: develop"),
       "workspace_repo_status returned Git status after approval",
     )
-    const readTool = byName("read")
-    check(readTool?.state?.status === "error", "the rejected built-in read was blocked", JSON.stringify(readTool))
+    const readOf = (repo) =>
+      tools.find((part) => part.name === "read" && JSON.stringify(part.state?.input).includes(`/${repo}/`))
+    check(
+      readOf("frontend")?.state?.status === "completed",
+      "built-in read of frontend ran without a prompt: OpenCode remembered the approval from /repo add",
+      JSON.stringify(readOf("frontend")),
+    )
+    const frontendPrompts = (await api("GET", `/session/${session}/permission`)).data.filter((request) =>
+      request.resources.some((resource) => resource.includes("/frontend")),
+    )
+    check(frontendPrompts.length === 0, "no permission prompt is pending for frontend")
+    check(readOf("backend")?.state?.status === "error", "the rejected built-in read of backend was blocked")
+
+    // A new session in the same project: the remembered approval still applies.
+    const session2 = (await api("POST", "/session", {})).data.id
+    await api("POST", `/session/${session2}/prompt`, { text: "read the frontend guidelines" })
+    const secondRead = await until("the second session's read", async () => {
+      const pending = (await api("GET", `/session/${session2}/permission`)).data
+      if (pending.length > 0) fail(`unexpected prompt in the second session: ${JSON.stringify(pending)}`)
+      const parts = (await api("GET", `/session/${session2}/message?limit=50`)).data.flatMap((message) =>
+        message.type === "assistant" ? message.content.filter((part) => part.type === "tool") : [],
+      )
+      const read = parts.find((part) => part.name === "read")
+      return read && settled(read) ? read : undefined
+    })
+    check(
+      secondRead.state?.status === "completed",
+      "in a new session, reading frontend still needs no prompt (approval persisted)",
+      JSON.stringify(secondRead),
+    )
+
+    // Restart OpenCode: the approval is durable, stored by OpenCode itself.
+    const exited = new Promise((resolve) => serverProcess.once("exit", resolve))
+    serverProcess.kill("SIGTERM")
+    await exited
+    await startServer()
+    const saved = await until("saved approvals after restart", async () => {
+      const response = await api("GET", "/permission/saved")
+      const items = Array.isArray(response) ? response : response?.data
+      return Array.isArray(items) ? items : undefined
+    })
+    const frontendPattern = `${path.join(base, "frontend")}/*`
+    check(
+      JSON.stringify(saved).includes("external_directory") && JSON.stringify(saved).includes(frontendPattern),
+      "after restarting OpenCode, the saved approval for frontend/* is still stored by OpenCode",
+      JSON.stringify(saved).slice(0, 1500),
+    )
+    check(
+      !JSON.stringify(saved).includes(`${path.join(base, "backend")}/*`),
+      "nothing was saved for backend (registered without approving access)",
+    )
     console.log("\nAll end-to-end checks passed.")
   } finally {
     serverProcess?.kill("SIGTERM")

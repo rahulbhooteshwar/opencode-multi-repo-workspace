@@ -1,6 +1,6 @@
 {
   "name": "opencode-multi-repo-workspace",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "OpenCode v2 plugin: work with multiple independent Git repositories in one session, without weakening OpenCode's permission model.",
   "type": "module",
   "license": "MIT",

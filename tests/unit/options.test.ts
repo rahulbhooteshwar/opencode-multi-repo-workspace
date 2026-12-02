@@ -8,6 +8,7 @@ describe("parseOptions", () => {
     assert.deepEqual(parseOptions(undefined), DEFAULT_OPTIONS)
     assert.deepEqual(parseOptions({}), DEFAULT_OPTIONS)
     assert.equal(DEFAULT_OPTIONS.guardSensitiveFiles, true)
+    assert.equal(DEFAULT_OPTIONS.requestAccessOnAdd, true)
   })
   it("accepts valid values", () => {
     const options = parseOptions({
@@ -26,6 +27,7 @@ describe("parseOptions", () => {
       { sensitivePatterns: "*.pem" },
       { sensitivePatterns: [1] },
       { guardSensitiveFiles: "no" },
+      { requestAccessOnAdd: "yes" },
       { diffMaxBytes: 1 },
       { diffMaxBytes: 1.5 },
       { gitTimeoutMs: 10_000_000 },

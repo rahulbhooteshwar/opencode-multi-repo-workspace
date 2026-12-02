@@ -8,7 +8,9 @@
  * 4. optionally, an escalate-only permission hook for sensitive files.
  *
  * It never edits permission rules, never replies to permission requests,
- * and never turns `ask` or `deny` into `allow`.
+ * and never turns `ask` or `deny` into `allow`. Access to a repository is only
+ * ever *requested* (`/repo add`, `/repo access`) through `permission.assert`,
+ * so OpenCode's rules and the user's answer decide.
  */
 import { lstat } from "node:fs/promises"
 import path from "node:path"
@@ -17,6 +19,7 @@ import { runRepoCommand } from "./commands/index.ts"
 import { GitClient } from "./git/git-client.ts"
 import type { HostLocation, PluginHost, Registration } from "./host.ts"
 import { parseOptions } from "./options.ts"
+import { formatAccessReport, requestRepositoryAccess } from "./permissions/access.ts"
 import { createSensitiveGuard } from "./permissions/sensitive-guard.ts"
 import type { ReportDeps } from "./reports.ts"
 import { canonicalize, isWithin } from "./security/path-validator.ts"
@@ -137,9 +140,18 @@ export async function setupWorkspacePlugin(host: PluginHost): Promise<() => Prom
     registrations.push(
       await host.registerCommand({
         name: "repo",
-        description: "manage the multi-repo workspace: add, list, remove, status, diff, info, trust, help",
+        description: "manage the multi-repo workspace: add, list, remove, status, diff, info, access, trust, help",
         execute: async ({ sessionID, text }) => {
-          const outcome = await runRepoCommand({ registry, deps: reportDeps() }, text)
+          const outcome = await runRepoCommand(
+            {
+              registry,
+              deps: reportDeps(),
+              requestAccessOnAdd: options.requestAccessOnAdd,
+              requestAccess: async (target, reason) =>
+                formatAccessReport(target, await requestRepositoryAccess(host, sessionID, target, reason)),
+            },
+            text,
+          )
           cache.invalidate()
           await host.postMessage({
             sessionID,

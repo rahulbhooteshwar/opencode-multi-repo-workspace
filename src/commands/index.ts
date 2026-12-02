@@ -7,6 +7,7 @@ import { displayValue } from "../utils/display.ts"
 import { WorkspaceError, describeError, isWorkspaceError } from "../utils/errors.ts"
 import type { CommandContext } from "./context.ts"
 import { tokenize } from "./parser.ts"
+import { repoAccess } from "./repo-access.ts"
 import { repoAdd } from "./repo-add.ts"
 import { repoDiff } from "./repo-diff.ts"
 import { repoHelp } from "./repo-help.ts"
@@ -28,6 +29,8 @@ const HANDLERS: Readonly<Record<string, (context: CommandContext, tokens: readon
   diff: repoDiff,
   info: repoInfo,
   trust: repoTrust,
+  access: repoAccess,
+  grant: repoAccess,
 }
 
 export interface CommandOutcome {

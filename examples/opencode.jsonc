@@ -8,6 +8,7 @@
       "options": {
         "sensitivePatterns": ["*.sops.yaml", "private/"],
         "guardSensitiveFiles": true,
+        "requestAccessOnAdd": true,
         "diffMaxBytes": 49152,
         "gitTimeoutMs": 10000,
       },

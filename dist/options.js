@@ -10,10 +10,17 @@ import { validateSensitivePattern, MAX_EXTRA_PATTERNS } from "./security/sensiti
 export const DEFAULT_OPTIONS = Object.freeze({
     sensitivePatterns: Object.freeze([]),
     guardSensitiveFiles: true,
+    requestAccessOnAdd: true,
     diffMaxBytes: 48 * 1024,
     gitTimeoutMs: 10_000,
 });
-const KNOWN = new Set(["sensitivePatterns", "guardSensitiveFiles", "diffMaxBytes", "gitTimeoutMs"]);
+const KNOWN = new Set([
+    "sensitivePatterns",
+    "guardSensitiveFiles",
+    "requestAccessOnAdd",
+    "diffMaxBytes",
+    "gitTimeoutMs",
+]);
 function boundedInteger(value, name, min, max) {
     if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max)
         throw new TypeError(`multi-repo-workspace option "${name}" must be an integer between ${min} and ${max}.`);
@@ -39,11 +46,17 @@ export function parseOptions(raw) {
             throw new TypeError(`multi-repo-workspace option "guardSensitiveFiles" must be a boolean.`);
         guardSensitiveFiles = raw["guardSensitiveFiles"];
     }
+    let requestAccessOnAdd = DEFAULT_OPTIONS.requestAccessOnAdd;
+    if (raw["requestAccessOnAdd"] !== undefined) {
+        if (typeof raw["requestAccessOnAdd"] !== "boolean")
+            throw new TypeError(`multi-repo-workspace option "requestAccessOnAdd" must be a boolean.`);
+        requestAccessOnAdd = raw["requestAccessOnAdd"];
+    }
     const diffMaxBytes = raw["diffMaxBytes"] === undefined
         ? DEFAULT_OPTIONS.diffMaxBytes
         : boundedInteger(raw["diffMaxBytes"], "diffMaxBytes", 1024, 1024 * 1024);
     const gitTimeoutMs = raw["gitTimeoutMs"] === undefined
         ? DEFAULT_OPTIONS.gitTimeoutMs
         : boundedInteger(raw["gitTimeoutMs"], "gitTimeoutMs", 1000, 120_000);
-    return Object.freeze({ sensitivePatterns, guardSensitiveFiles, diffMaxBytes, gitTimeoutMs });
+    return Object.freeze({ sensitivePatterns, guardSensitiveFiles, requestAccessOnAdd, diffMaxBytes, gitTimeoutMs });
 }

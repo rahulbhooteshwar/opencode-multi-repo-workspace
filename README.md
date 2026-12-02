@@ -5,13 +5,15 @@ backend, shared libraries, …) in one OpenCode session.
 
 It is similar to Claude Code's additional-directory support, but each repository keeps its own history,
 branches, and remotes. Security comes first: registering a repository tells the agent the repository
-exists. It does **not** give the agent access to it. Every file operation stays under OpenCode's own
-permission system.
+exists. Access is decided by OpenCode's own permission system: right after `/repo add`, the plugin asks OpenCode,
+which shows its normal approval prompt where your rules require one. Choose **Always allow** and OpenCode remembers it
+for the project.
 
-![multi-repo-workspace demo: registering three repositories, listing them, and the agent hitting OpenCode's permission prompt before reading another repository](docs/demo.gif)
+![multi-repo-workspace demo: /repo add raises OpenCode's permission prompt and "Always allow" is remembered; a repository added with --no-access still prompts when the agent reads it](docs/demo.gif)
 
 <sub>Recorded from the real OpenCode 2.4.3 terminal UI running this plugin; only the model is a scripted stand-in
-(`scripts/demo/`). Note the permission prompt: registering a repository did not grant access to it.</sub>
+(`scripts/demo/`). `frontend` and `shared-library` were approved with **Always allow** in OpenCode's prompt, so the
+agent reads them without asking again. `backend` was added with `--no-access`, so OpenCode still asks.</sub>
 
 ```text
 /repo add ../frontend
@@ -244,6 +246,7 @@ Options go in the plugin entry in `opencode.json(c)` (see [`examples/opencode.js
 | --------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `sensitivePatterns`   | `[]`    | Extra sensitive-file patterns, **added** to the built-in defaults (which can't be removed). `name`/glob = basename, `dir/` = any directory segment, `a/b` = path suffix. |
 | `guardSensitiveFiles` | `true`  | Make OpenCode ask (instead of silently allow) when the agent reads or edits a sensitive file inside a registered repository.                                             |
+| `requestAccessOnAdd`  | `true`  | After `/repo add`, ask OpenCode for the agent's access to the new repository (see [Granting access](#granting-access-after-repo-add)). `false` = only on `/repo access`. |
 | `diffMaxBytes`        | `49152` | Maximum patch size per diff section (1 KiB – 1 MiB).                                                                                                                     |
 | `gitTimeoutMs`        | `10000` | Timeout for each Git invocation (1–120 s).                                                                                                                               |
 
@@ -256,16 +259,17 @@ OpenCode 2.4.3 terminal UI and through its server API). The output appears in th
 `/repo <subcommand>`. It does **not** start a model turn, but it becomes part of the conversation, so the agent sees it
 with your next prompt.
 
-| Command                                                   | Description                                                                                           |
-| --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `/repo add <path> [--name <name>] [--description <text>]` | Register a Git repository. Quote paths with spaces: `/repo add "../my repo"`.                         |
-| `/repo list`                                              | Registered repositories with path, branch and working-tree summary; flags missing/moved repositories. |
-| `/repo remove <name>`                                     | Unregister a repository. The repository itself is untouched. (Alias: `rm`.)                           |
-| `/repo status [name]`                                     | Detailed status for one repository, or all.                                                           |
-| `/repo diff <name> [--staged \| --unstaged] [--stat]`     | Staged and unstaged changes with patches; untracked files are listed by name only.                    |
-| `/repo info <name>`                                       | Path, branch, upstream, HEAD commit, remotes (credentials redacted), stash count, instruction files.  |
-| `/repo trust [fingerprint]`                               | Review an untrusted configuration, or accept it.                                                      |
-| `/repo help`                                              | Command help.                                                                                         |
+| Command                                                                 | Description                                                                                                                                             |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/repo add <path> [--name <name>] [--description <text>] [--no-access]` | Register a Git repository, then ask OpenCode for the agent's access to it (skip with `--no-access`). Quote paths with spaces: `/repo add "../my repo"`. |
+| `/repo access <name>`                                                   | Ask OpenCode again for the agent's access to a registered repository (alias: `grant`).                                                                  |
+| `/repo list`                                                            | Registered repositories with path, branch and working-tree summary; flags missing/moved repositories.                                                   |
+| `/repo remove <name>`                                                   | Unregister a repository. The repository itself is untouched. (Alias: `rm`.)                                                                             |
+| `/repo status [name]`                                                   | Detailed status for one repository, or all.                                                                                                             |
+| `/repo diff <name> [--staged \| --unstaged] [--stat]`                   | Staged and unstaged changes with patches; untracked files are listed by name only.                                                                      |
+| `/repo info <name>`                                                     | Path, branch, upstream, HEAD commit, remotes (credentials redacted), stash count, instruction files.                                                    |
+| `/repo trust [fingerprint]`                                             | Review an untrusted configuration, or accept it.                                                                                                        |
+| `/repo help`                                                            | Command help.                                                                                                                                           |
 
 `/repo add` validation, in order:
 
@@ -359,8 +363,55 @@ How the agent works through this:
   `external_directory`, then `read` or `edit`.
 - The plugin's own tools call `permission.assert` with the same actions and resources a built-in read would use, so
   `deny` rules block them and `ask` rules prompt you. Rejections propagate unchanged.
-- `/repo` commands are run by you, so they don't ask for permission. Their output (non-sensitive Git information)
-  becomes visible to the agent with your next prompt.
+- `/repo` commands are run by you, so they don't ask for permission to show Git information. Their output
+  (non-sensitive Git information) becomes visible to the agent with your next prompt.
+
+### Granting access after `/repo add`
+
+Right after registering a repository, `/repo add` (and later `/repo access <name>`) asks OpenCode for the access the
+agent's built-in tools will need, one step at a time:
+
+| Step | Action               | Resource (also the pattern OpenCode saves on "Always allow")    |
+| ---- | -------------------- | --------------------------------------------------------------- |
+| 1    | `external_directory` | `/path/to/repo/*` (only for repositories outside the workspace) |
+| 2    | `read`               | `/path/to/repo/*`                                               |
+| 3    | `edit`               | `/path/to/repo/*`                                               |
+
+OpenCode evaluates each step against your rules. Where they say `allow`, nothing is shown. Where they say `ask`,
+OpenCode shows its normal permission prompt:
+
+- **Always allow**: OpenCode saves the pattern as a project-scoped approval. The agent's later reads and edits of that
+  repository don't prompt again, in this and future sessions, and after restarts. This was verified against
+  OpenCode 2.4.3, and it covers the whole repository rather than the single directory a built-in tool would propose.
+- **Allow once**: approves only this request; OpenCode will ask again when the agent touches the repository.
+- **Reject**, or a `deny` rule: stops there. The repository stays registered, and the agent gets nothing new.
+
+The `/repo add` output reports what happened, for example:
+
+```text
+Access for the agent (decided by OpenCode, not by this plugin):
+  ✓ access the directory — external_directory /projects/frontend/*: Always allow — remembered by OpenCode for this project
+  ✓ read files — read /projects/frontend/*: already allowed by your OpenCode rules (no prompt needed)
+  ✓ edit files — edit /projects/frontend/*: already allowed by your OpenCode rules (no prompt needed)
+```
+
+What stays true:
+
+- The plugin only **asks**. The decision is OpenCode's (your rules) or yours (the prompt). The plugin never answers a
+  prompt, writes a rule, or stores an approval.
+- Saved approvals never override a configured `deny`. The sensitive-file guard still makes OpenCode ask before the
+  agent reads or edits `.env`, keys and similar files, even inside an approved repository.
+- With OpenCode's default rules (`external_directory` allowed), no prompt appears at all, and the report says so.
+- Skip the request with `/repo add <path> --no-access`, or turn it off with `"requestAccessOnAdd": false`.
+- Approvals belong to OpenCode, so `/repo remove` doesn't revoke them. Review or revoke them with:
+
+```bash
+opencode api permission.saved.list
+```
+
+```bash
+opencode api permission.saved.remove --param id=<id>
+```
 
 > **Important:** OpenCode v2's default policy **allows** `external_directory`. Unless you add a rule, the agent can read
 > and edit files outside the workspace (including registered repositories) without a prompt, with or without this plugin.
@@ -386,7 +437,7 @@ Security is a core requirement of this plugin. The threat model and reporting pr
 
 | Area            | Control                                                                                                                                                                                                                                                                                                                                                                                                            |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Permissions     | No auto-approval; tools gated by `permission.assert`; escalate-only guard; no permission-rule writes (see above).                                                                                                                                                                                                                                                                                                  |
+| Permissions     | No auto-approval; access only _requested_ via `permission.assert` (OpenCode/user decide); tools gated by `permission.assert`; escalate-only guard; no permission-rule writes (see above).                                                                                                                                                                                                                          |
 | Paths           | Input validation (non-empty, length limit, no NUL/control characters); `realpath` canonicalization before every comparison; segment-based containment via `path.relative` (no string prefixes); case-insensitive comparison on macOS/Windows; device/inode identity for duplicate detection; nested repositories handled explicitly; registered paths that later resolve through a different symlink are disabled. |
 | Symlinks        | Registration binds to the real target. Instruction files that are symlinks are never followed (`lstat` + `O_NOFOLLOW`). Tool paths are re-validated after canonicalization so they can't escape the repository.                                                                                                                                                                                                    |
 | Git execution   | Only `git`, via `spawn` with an argument array and `shell: false`; no string interpolation; literal pathspecs; timeouts and output caps; inherited `GIT_*` variables dropped; `GIT_OPTIONAL_LOCKS=0` (no index writes); repository-configured programs neutralized (`core.fsmonitor`, filter drivers, external diff, textconv, signature programs, network transports).                                            |

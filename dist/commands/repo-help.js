@@ -1,3 +1,4 @@
+import { ACCESS_USAGE } from "./repo-access.js";
 import { ADD_USAGE } from "./repo-add.js";
 import { DIFF_USAGE } from "./repo-diff.js";
 import { INFO_USAGE } from "./repo-info.js";
@@ -22,11 +23,13 @@ export function repoHelp() {
         "      Staged and unstaged changes (sensitive files are excluded).",
         `  ${INFO_USAGE}`,
         "      Branch, upstream, HEAD commit, remotes (credentials redacted) and instruction files.",
+        `  ${ACCESS_USAGE}`,
+        '      Ask OpenCode for the agent\'s access to a repository; choose "Always allow" to have OpenCode remember it.',
         `  ${TRUST_USAGE}`,
         "      Review or accept a configuration that changed outside the plugin.",
         "  /repo help",
         "",
-        "All Git operations are read-only. Registering a repository does not grant the agent",
-        "file access; OpenCode's permission rules (external_directory, read, edit, shell) still apply.",
+        "All Git operations are read-only. Registering a repository does not grant the agent file access by itself:",
+        "access is decided by OpenCode's permission rules and prompts (external_directory, read, edit, shell).",
     ].join("\n");
 }

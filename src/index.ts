@@ -10,6 +10,8 @@
  * adapter is type-checked against `@opencode/plugin` 2.x. `@opencode/plugin` is
  * imported for types only, so the installed package has no runtime dependencies.
  */
+import { randomUUID } from "node:crypto"
+
 import type { Plugin } from "@opencode/plugin"
 
 import type { PluginHost, ToolCallContext } from "./host.ts"
@@ -101,6 +103,55 @@ export function createHost(ctx: Context): PluginHost {
         ...(input.metadata !== undefined ? { metadata: { ...input.metadata } } : {}),
         ...(input.source !== undefined ? { source: { ...input.source } } : {}),
       }),
+
+    requestPermission: async (input) => {
+      // Observe OpenCode's own permission events to learn whether a prompt was shown and how the user answered.
+      const token = randomUUID()
+      const controller = new AbortController()
+      let requestID: string | undefined
+      let reply: "once" | "always" | "reject" | undefined
+      let replied: () => void = () => undefined
+      const repliedPromise = new Promise<void>((resolve) => (replied = resolve))
+      const listening = (async () => {
+        try {
+          for await (const event of ctx.event.subscribe({
+            types: ["permission.asked", "permission.replied"],
+            signal: controller.signal,
+          })) {
+            if (event.type === "permission.asked") {
+              const meta = event.data.metadata
+              if (event.data.sessionID === input.sessionID && meta?.["requestToken"] === token)
+                requestID = event.data.id
+            } else if (requestID !== undefined && event.data.requestID === requestID) {
+              reply = event.data.reply
+              replied()
+            }
+          }
+        } catch {
+          // Aborted, or the event stream is unavailable: fall back to `approved`/`reject` below.
+        }
+      })()
+      try {
+        await ctx.permission.assert({
+          sessionID: input.sessionID,
+          ...(input.agent !== undefined ? { agent: input.agent } : {}),
+          action: input.action,
+          resources: [...input.resources],
+          ...(input.save !== undefined ? { save: [...input.save] } : {}),
+          metadata: { ...input.metadata, requestToken: token },
+        })
+        if (requestID === undefined) return { granted: true, decision: "rule" }
+        await Promise.race([repliedPromise, new Promise((resolve) => setTimeout(resolve, 1000))])
+        return { granted: true, decision: reply === "always" ? "always" : reply === "once" ? "once" : "approved" }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        if (requestID !== undefined) return { granted: false, decision: "reject", message }
+        return { granted: false, decision: "deny", message }
+      } finally {
+        controller.abort()
+        await listening
+      }
+    },
 
     postMessage: async (message) => {
       await ctx.session.synthetic({

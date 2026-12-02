@@ -76,6 +76,22 @@ export interface PermissionEvaluationEvent {
   message?: string
 }
 
+/**
+ * How OpenCode resolved a permission request:
+ * - `rule`: the user's rules (or an earlier saved approval) allowed it without a prompt;
+ * - `once` / `always`: the user approved the prompt (`always` is saved by OpenCode for the project);
+ * - `reject`: the user rejected the prompt;
+ * - `deny`: a deny rule or policy blocked it;
+ * - `approved`: allowed after a prompt whose reply could not be observed.
+ */
+export type PermissionDecision = "rule" | "once" | "always" | "approved" | "reject" | "deny"
+
+export interface PermissionOutcome {
+  readonly granted: boolean
+  readonly decision: PermissionDecision
+  readonly message?: string
+}
+
 export interface SystemContextEvent {
   readonly sessionID: string
   /** Adds a system text part to this model request only. */
@@ -102,6 +118,11 @@ export interface PluginHost {
   onPermissionEvaluate(callback: (event: PermissionEvaluationEvent) => Promise<void> | void): Promise<Registration>
   /** Evaluates OpenCode's permission rules; prompts the user on `ask`; rejects on deny/reject. */
   assertPermission(input: PermissionAssertion): Promise<void>
+  /**
+   * Same evaluation as `assertPermission`, initiated on the user's behalf (e.g. right after `/repo add`), but never
+   * throws for a refusal: it reports how OpenCode resolved the request. The decision is always OpenCode's or the user's.
+   */
+  requestPermission(input: PermissionAssertion): Promise<PermissionOutcome>
   /** Posts command output into the session without starting a model turn. */
   postMessage(message: SyntheticMessage): Promise<void>
   log(level: "info" | "warn" | "error", message: string): void
