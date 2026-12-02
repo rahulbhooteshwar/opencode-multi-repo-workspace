@@ -8,6 +8,11 @@ branches, and remotes. Security comes first: registering a repository tells the 
 exists. It does **not** give the agent access to it. Every file operation stays under OpenCode's own
 permission system.
 
+![multi-repo-workspace demo: registering three repositories, listing them, and the agent hitting OpenCode's permission prompt before reading another repository](docs/demo.gif)
+
+<sub>Recorded from the real OpenCode 2.4.3 terminal UI running this plugin; only the model is a scripted stand-in
+(`scripts/demo/`). Note the permission prompt: registering a repository did not grant access to it.</sub>
+
 ```text
 /repo add ../frontend
 /repo add ../backend
@@ -246,10 +251,10 @@ Unknown options or invalid values stop the plugin from loading, so a typo can't 
 
 ## Command reference
 
-`/repo` is a server-side command, so it is available wherever OpenCode lists server commands. It was verified
-through the OpenCode 2.4.3 server API; the terminal UI resolves slash commands from that same list. The output is
-posted in the session as a message labelled `/repo <subcommand>`. It does **not** start a model turn, but it becomes
-part of the conversation, so the agent sees it with your next prompt.
+`/repo` is a server-side command, so it is available wherever OpenCode lists server commands (verified in the
+OpenCode 2.4.3 terminal UI and through its server API). The output appears in the session as a notice headed
+`/repo <subcommand>`. It does **not** start a model turn, but it becomes part of the conversation, so the agent sees it
+with your next prompt.
 
 | Command                                                   | Description                                                                                           |
 | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
@@ -539,6 +544,19 @@ npm pack @opencode/cli-linux-x64 && tar xzf opencode-cli-linux-x64-*.tgz
 ```
 
 Then use `OPENCODE_BIN=$PWD/package/bin/opencode`.
+
+### Re-recording the demo GIF
+
+```bash
+bash scripts/demo/setup-demo.sh
+```
+
+```bash
+pip install pyte pillow fonttools && OPENCODE_BIN=/path/to/opencode python3 scripts/demo/record-demo.py docs/demo.gif
+```
+
+The recorder runs the real OpenCode TUI in a pseudo-terminal, emulates it with `pyte` and renders frames with Pillow.
+Only the model is scripted.
 
 ## License
 

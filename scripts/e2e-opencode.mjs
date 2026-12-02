@@ -331,7 +331,11 @@ async function main() {
     )
     const dup = await command("add ../backend/")
     check(/already registered/.test(dup.text), "duplicate registration is rejected", dup.text)
-    check(list.description === "/repo list", "command output is a described session message (no model turn)")
+    check(
+      list.description.startsWith("/repo list\n") && list.description.includes("Registered repositories:"),
+      "command output is a session message whose visible notice carries the full output (no model turn)",
+      list.description,
+    )
     check(mock.requests.length === 0, "informational commands did not call the model")
 
     // 3 + 4. Agent context, tools and permissions.
@@ -350,6 +354,8 @@ async function main() {
     // The agent-loop request is the one that offers tools (title generation runs separately).
     const firstRequest = mock.requests.find((request) => Array.isArray(request.tools) && request.tools.length > 0)
     if (!firstRequest) fail("no agent request reached the model")
+    const listCopies = JSON.stringify(firstRequest.messages).split("Registered repositories:").length - 1
+    check(listCopies === 1, "the model receives each /repo output exactly once", `copies: ${listCopies}`)
     const systemText = JSON.stringify(firstRequest.messages.filter((message) => message.role === "system"))
     check(
       systemText.includes("<multi-repo-workspace>") && systemText.includes("- backend:"),

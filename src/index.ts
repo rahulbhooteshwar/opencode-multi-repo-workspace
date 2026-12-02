@@ -106,7 +106,9 @@ export function createHost(ctx: Context): PluginHost {
       await ctx.session.synthetic({
         sessionID: message.sessionID,
         text: message.text,
-        description: message.description,
+        // The terminal UI renders only a synthetic message's description, so it carries the label and the full
+        // output; `text` is what the model receives with the next prompt.
+        description: `${message.description}\n${message.text}`,
         metadata: { source: PLUGIN_ID },
         // Informational output: record it in the session without starting a model turn.
         resume: false,
