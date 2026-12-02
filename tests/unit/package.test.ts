@@ -16,6 +16,7 @@ const manifest = JSON.parse(readFileSync(new URL("../../package.json", import.me
   dependencies?: Record<string, string>
   workspaces?: unknown
   files: string[]
+  engines: { node: string }
 }
 
 describe("package manifest", () => {
@@ -33,6 +34,13 @@ describe("package manifest", () => {
     assert.equal(entry.import, "./dist/index.js")
     assert.ok(existsSync(new URL(`../../${entry.import}`, import.meta.url)), "dist/index.js must be committed")
     assert.ok(manifest.files.includes("dist"))
+  })
+
+  it("requires Node.js 22.23.4 or later for development", () => {
+    assert.equal(manifest.engines.node, ">=22.23.4")
+    const [major = 0, minor = 0, patch = 0] = process.versions.node.split(".").map(Number)
+    const atLeast = major > 22 || (major === 22 && (minor > 23 || (minor === 23 && patch >= 4)))
+    assert.ok(atLeast, `running on Node ${process.versions.node}, need >= 22.23.4`)
   })
 
   it("has no runtime dependencies", () => {

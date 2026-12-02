@@ -84,12 +84,12 @@ shared-library
 
 ## Prerequisites
 
-| Requirement | Notes                                                                                                               |
-| ----------- | ------------------------------------------------------------------------------------------------------------------- |
-| OpenCode v2 | Verified with OpenCode **2.4.3** and `@opencode/plugin` 2.4.3. OpenCode 1.x is not supported.                       |
-| Git         | 2.35 or newer on `PATH` (porcelain v2 status with `--show-stash`). Tested with Git 2.43.                            |
-| Platform    | Tested on Linux. macOS should work. Windows is untested; see [Security limitations](#security-limitations).         |
-| Node.js     | Only for developing the plugin (22.18+). OpenCode runs the plugin with its bundled runtime, so users don't need it. |
+| Requirement | Notes                                                                                                                                                                                                       |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| OpenCode v2 | Verified with OpenCode **2.4.3** and `@opencode/plugin` 2.4.3. OpenCode 1.x is not supported.                                                                                                               |
+| Git         | 2.35 or newer on `PATH` (porcelain v2 status with `--show-stash`). Tested with Git 2.43.                                                                                                                    |
+| Platform    | Tested on Linux. macOS should work. Windows is untested; see [Security limitations](#security-limitations).                                                                                                 |
+| Node.js     | Only for developing the plugin: **22.23.4 or later** (enforced via `engines` + `engine-strict`; CI runs the newest 22.x and 24). OpenCode runs the plugin with its bundled runtime, so users don't need it. |
 
 ## Installation
 
