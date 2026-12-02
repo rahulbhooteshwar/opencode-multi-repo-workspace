@@ -1,0 +1,64 @@
+{
+  "name": "opencode-multi-repo-workspace",
+  "version": "0.1.0",
+  "description": "OpenCode v2 plugin: work with multiple independent Git repositories in one session, without weakening OpenCode's permission model.",
+  "type": "module",
+  "license": "MIT",
+  "author": "Rahul Bhooteshwar",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rahulbhooteshwar/opencode-multi-repo-workspace.git"
+  },
+  "homepage": "https://github.com/rahulbhooteshwar/opencode-multi-repo-workspace#readme",
+  "bugs": {
+    "url": "https://github.com/rahulbhooteshwar/opencode-multi-repo-workspace/issues"
+  },
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "multi-repo",
+    "monorepo",
+    "workspace",
+    "git"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "examples",
+    "README.md",
+    "SECURITY.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "clean": "node scripts/clean.mjs",
+    "build": "node scripts/clean.mjs && tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "node --test --test-reporter=spec \"tests/**/*.test.ts\"",
+    "test:unit": "node --test --test-reporter=spec \"tests/unit/**/*.test.ts\"",
+    "test:security": "node --test --test-reporter=spec \"tests/security/**/*.test.ts\"",
+    "test:integration": "node --test --test-reporter=spec \"tests/integration/**/*.test.ts\"",
+    "test:e2e": "node scripts/e2e-opencode.mjs",
+    "check:dist": "node scripts/check-dist.mjs",
+    "check": "npm run typecheck && npm run lint && npm run format:check && npm test && npm run check:dist"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@opencode/plugin": "2.4.3",
+    "@types/node": "22.20.7",
+    "eslint": "10.16.0",
+    "prettier": "3.10.1",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.74.0"
+  }
+}

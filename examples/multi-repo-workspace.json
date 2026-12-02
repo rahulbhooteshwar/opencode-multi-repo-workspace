@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "workspace": "my-workspace",
+  "repositories": [
+    {
+      "name": "frontend",
+      "path": "../frontend",
+      "description": "Frontend application"
+    },
+    {
+      "name": "backend",
+      "path": "../backend",
+      "description": "Backend API"
+    },
+    {
+      "name": "shared-library",
+      "path": "../shared-library",
+      "description": "Shared components"
+    }
+  ]
+}

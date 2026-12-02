@@ -1,0 +1,19 @@
+// ~/.config/opencode/opencode.jsonc (global) or <workspace>/.opencode/opencode.jsonc (project)
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugins": [
+    {
+      "package": "github:rahulbhooteshwar/opencode-multi-repo-workspace",
+      // All options are optional; these are the defaults except sensitivePatterns.
+      "options": {
+        "sensitivePatterns": ["*.sops.yaml", "private/"],
+        "guardSensitiveFiles": true,
+        "diffMaxBytes": 49152,
+        "gitTimeoutMs": 10000,
+      },
+    },
+  ],
+  // Recommended: be asked before the agent touches anything outside the workspace,
+  // including registered repositories. The plugin never relaxes this.
+  "permissions": [{ "action": "external_directory", "resource": "*", "effect": "ask" }],
+}

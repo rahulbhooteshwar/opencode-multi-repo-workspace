@@ -1,0 +1,108 @@
+/**
+ * The narrow slice of the OpenCode v2 plugin context this plugin uses.
+ *
+ * `src/index.ts` adapts the real `@opencode/plugin` Context to this interface
+ * (type-checked against the official types), and tests supply fakes. Keeping
+ * the surface explicit makes it auditable: note there is deliberately no way
+ * here to edit permission rules, reply to permission requests, or update
+ * session permissions.
+ */
+import type { KeyValueStore } from "./workspace/trust.ts"
+
+export interface Registration {
+  dispose(): Promise<void>
+}
+
+export interface HostLocation {
+  readonly directory: string
+  readonly projectDirectory: string | undefined
+}
+
+export interface CommandInvocation {
+  readonly sessionID: string
+  readonly text: string
+}
+
+export interface CommandDefinition {
+  readonly name: string
+  readonly description: string
+  readonly execute: (input: CommandInvocation) => Promise<void>
+}
+
+export interface ToolCallContext {
+  readonly sessionID: string
+  readonly agent: string
+  readonly messageID: string
+  readonly callID: string
+  readonly signal: AbortSignal
+}
+
+export interface ToolResult {
+  readonly content: string
+  readonly metadata?: Readonly<Record<string, string | number | boolean>>
+}
+
+export interface JsonObjectSchema {
+  readonly type: "object"
+  readonly properties: Readonly<Record<string, Readonly<Record<string, unknown>>>>
+  readonly required?: readonly string[]
+  readonly additionalProperties: false
+}
+
+export interface ToolDefinition {
+  readonly name: string
+  readonly description: string
+  readonly input: JsonObjectSchema
+  readonly execute: (input: unknown, context: ToolCallContext) => Promise<ToolResult>
+}
+
+export interface PermissionAssertion {
+  readonly sessionID: string
+  readonly agent?: string
+  readonly action: string
+  readonly resources: readonly string[]
+  readonly save?: readonly string[]
+  readonly metadata?: Readonly<Record<string, unknown>>
+  readonly source?: { readonly type: "tool"; readonly messageID: string; readonly id: string }
+}
+
+export type PermissionEffect = "allow" | "ask" | "deny"
+
+export interface PermissionEvaluationEvent {
+  readonly sessionID: string
+  readonly action: string
+  readonly resources: readonly string[]
+  effect: PermissionEffect
+  message?: string
+}
+
+export interface SystemContextEvent {
+  readonly sessionID: string
+  /** Adds a system text part to this model request only. */
+  addSystemText(text: string): void
+}
+
+export interface SyntheticMessage {
+  readonly sessionID: string
+  readonly text: string
+  readonly description: string
+}
+
+export interface PluginHost {
+  readonly location: HostLocation
+  readonly options: Readonly<Record<string, unknown>>
+  readonly storage: KeyValueStore
+  registerCommand(definition: CommandDefinition): Promise<Registration>
+  registerTools(
+    namespace: { name: string; description: string },
+    tools: readonly ToolDefinition[],
+  ): Promise<Registration>
+  onSystemContext(callback: (event: SystemContextEvent) => Promise<void> | void): Promise<Registration>
+  /** Escalation-only permission hook (see src/permissions/sensitive-guard.ts). */
+  onPermissionEvaluate(callback: (event: PermissionEvaluationEvent) => Promise<void> | void): Promise<Registration>
+  /** Evaluates OpenCode's permission rules; prompts the user on `ask`; rejects on deny/reject. */
+  assertPermission(input: PermissionAssertion): Promise<void>
+  /** Posts command output into the session without starting a model turn. */
+  postMessage(message: SyntheticMessage): Promise<void>
+  log(level: "info" | "warn" | "error", message: string): void
+}
