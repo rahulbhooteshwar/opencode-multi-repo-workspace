@@ -22,7 +22,7 @@
  *     rejecting it blocks the read.
  */
 import { execFileSync, spawn } from "node:child_process"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import http from "node:http"
 import net from "node:net"
 import os from "node:os"
@@ -216,13 +216,17 @@ async function main() {
         timeout: 300_000,
       })
       check(/installed/i.test(output), `opencode plugin add ${installSpec}`, output)
-      const listed = execFileSync(bin, ["plugin", "list", "--standalone"], {
-        cwd: workspace,
-        env,
-        encoding: "utf8",
-        timeout: 120_000,
-      })
-      console.log(listed.trim())
+      const configDir = path.join(home, ".config", "opencode")
+      const globalConfig = ["opencode.jsonc", "opencode.json"]
+        .map((name) => {
+          try {
+            return readFileSync(path.join(configDir, name), "utf8")
+          } catch {
+            return ""
+          }
+        })
+        .join("\n")
+      check(globalConfig.includes(installSpec), "the plugin was added to the global OpenCode configuration")
     }
 
     mock = await startMockModel(modelPort, [
@@ -277,6 +281,18 @@ async function main() {
       (await api("GET", "/command")).data.some((command) => command.name === "repo"),
     )
     ok("OpenCode loaded the plugin and registered /repo")
+    const loadLine = logs
+      .split("\n")
+      .find((line) => line.includes('msg="loading plugin"') && line.includes("multi-repo"))
+    if (installSpec) {
+      check(
+        loadLine?.includes("node_modules/opencode-multi-repo-workspace/dist/index.js") === true,
+        "the installed GitHub package (not a local checkout) was loaded",
+        loadLine,
+      )
+    } else {
+      check(loadLine?.includes(`${repoRoot}/dist/index.js`) === true, "the local checkout's dist/ was loaded", loadLine)
+    }
 
     // 2. Commands.
     const session = (await api("POST", "/session", {})).data.id

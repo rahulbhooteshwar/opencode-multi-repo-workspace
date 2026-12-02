@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: git config --global user.name ci && git config --global user.email ci@example.com
+      - run: npm ci
+      - run: npm run check
+
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Download OpenCode v2
+        run: |
+          mkdir -p "$RUNNER_TEMP/opencode"
+          cd "$RUNNER_TEMP/opencode"
+          npm pack @opencode/cli-linux-x64@2.4.3
+          tar xzf opencode-cli-linux-x64-2.4.3.tgz
+      - run: OPENCODE_BIN="$RUNNER_TEMP/opencode/package/bin/opencode" npm run test:e2e
