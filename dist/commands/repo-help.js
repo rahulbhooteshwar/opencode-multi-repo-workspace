@@ -5,7 +5,7 @@ import { INFO_USAGE } from "./repo-info.js";
 import { LIST_USAGE } from "./repo-list.js";
 import { REMOVE_USAGE } from "./repo-remove.js";
 import { STATUS_USAGE } from "./repo-status.js";
-import { TRUST_USAGE } from "./repo-trust.js";
+import { RESET_USAGE } from "./repo-reset.js";
 export function repoHelp() {
     return [
         "multi-repo-workspace — work with several independent Git repositories in one session.",
@@ -25,10 +25,11 @@ export function repoHelp() {
         "      Branch, upstream, HEAD commit, remotes (credentials redacted) and instruction files.",
         `  ${ACCESS_USAGE}`,
         '      Ask OpenCode for the agent\'s access to a repository; choose "Always allow" to have OpenCode remember it.',
-        `  ${TRUST_USAGE}`,
-        "      Review or accept a configuration that changed outside the plugin.",
+        `  ${RESET_USAGE}`,
+        "      Forget every registered repository for this workspace (repositories are untouched).",
         "  /repo help",
         "",
+        "The registry is kept in OpenCode's plugin storage (per workspace folder), not in the project.",
         "All Git operations are read-only. Registering a repository does not grant the agent file access by itself:",
         "access is decided by OpenCode's permission rules and prompts (external_directory, read, edit, shell).",
     ].join("\n");

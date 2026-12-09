@@ -1,7 +1,6 @@
 import { GitClient } from "../git/git-client.ts";
-import { WorkspaceError } from "../utils/errors.ts";
-import { type ConfigSnapshot, type ConfigStore, type RepositoryEntry, type WorkspaceConfig } from "./configuration.ts";
-import { type TrustStore } from "./trust.ts";
+import { type RepositoryEntry, type WorkspaceConfig } from "./configuration.ts";
+import type { RegistrySnapshot, WorkspaceStore } from "./storage.ts";
 export type AvailabilityStatus = "ok" | "missing" | "inaccessible" | "not-directory" | "not-git" | "not-root" | "path-changed" | "duplicate" | "error";
 export interface Availability {
     readonly status: AvailabilityStatus;
@@ -28,8 +27,7 @@ export declare function isAvailable(repo: ResolvedRepository): repo is ResolvedR
 export declare function describeAvailability(availability: Availability): string;
 export interface WorkspaceState {
     readonly root: string;
-    readonly snapshot: ConfigSnapshot;
-    readonly trusted: boolean;
+    readonly snapshot: RegistrySnapshot;
     readonly workspaceName: string;
 }
 export interface AddRequest {
@@ -49,11 +47,10 @@ export declare function deriveRepositoryName(directory: string): string;
 export declare class WorkspaceRegistry {
     #private;
     readonly root: string;
-    readonly store: ConfigStore;
+    readonly store: WorkspaceStore;
     constructor(options: {
         root: string;
-        store: ConfigStore;
-        trust: TrustStore;
+        store: WorkspaceStore;
         git?: GitClient;
     });
     get git(): GitClient;
@@ -62,8 +59,8 @@ export declare class WorkspaceRegistry {
     resolveAll(config: WorkspaceConfig, options: {
         verifyGit: boolean;
     }): Promise<ResolvedRepository[]>;
-    /** Trusted configuration and its repositories, or CONFIG_UNTRUSTED. */
-    trustedRepositories(options: {
+    /** The registry and its resolved repositories. */
+    load(options: {
         verifyGit: boolean;
     }): Promise<{
         state: WorkspaceState;
@@ -74,16 +71,9 @@ export declare class WorkspaceRegistry {
     }): Promise<ResolvedRepository>;
     add(request: AddRequest): Promise<AddResult>;
     remove(name: string): Promise<RepositoryEntry>;
-    /**
-     * Marks the current configuration as trusted, but only if its fingerprint
-     * still starts with `prefix` (the value the user reviewed). This closes the
-     * window between reviewing and trusting.
-     */
-    trust(prefix: string): Promise<WorkspaceState>;
     /** The registered repository that contains `absolutePath` (deepest match), if any. */
     static findRepositoryForPath(repositories: readonly ResolvedRepository[], canonicalTarget: string): ResolvedRepository | undefined;
 }
-export declare function untrustedError(state: WorkspaceState): WorkspaceError;
 /**
  * Canonical form of a path that may not exist yet: the nearest existing
  * ancestor is canonicalized and the remaining segments are appended.

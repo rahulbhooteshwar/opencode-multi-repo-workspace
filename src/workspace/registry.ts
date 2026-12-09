@@ -1,5 +1,5 @@
 /**
- * Repository registry: validation, registration, removal, resolution and trust.
+ * Repository registry: validation, registration, removal and resolution.
  *
  * Registering a repository records metadata only. It never changes OpenCode
  * permissions, never touches the repository's `.git` directory, and never
@@ -20,7 +20,6 @@ import {
   hostPlatform,
   isWithin,
   mapFsError,
-  relativePosix,
   sameIdentity,
   samePath,
   type FileIdentity,
@@ -30,12 +29,10 @@ import {
   MAX_REPOSITORIES,
   validateDescription,
   validateRepositoryName,
-  type ConfigSnapshot,
-  type ConfigStore,
   type RepositoryEntry,
   type WorkspaceConfig,
 } from "./configuration.ts"
-import { MIN_FINGERPRINT_PREFIX, shortFingerprint, type TrustStore } from "./trust.ts"
+import type { RegistrySnapshot, WorkspaceStore } from "./storage.ts"
 
 export type AvailabilityStatus =
   "ok" | "missing" | "inaccessible" | "not-directory" | "not-git" | "not-root" | "path-changed" | "duplicate" | "error"
@@ -90,8 +87,7 @@ export function describeAvailability(availability: Availability): string {
 
 export interface WorkspaceState {
   readonly root: string
-  readonly snapshot: ConfigSnapshot
-  readonly trusted: boolean
+  readonly snapshot: RegistrySnapshot
   readonly workspaceName: string
 }
 
@@ -124,14 +120,12 @@ export function deriveRepositoryName(directory: string): string {
 
 export class WorkspaceRegistry {
   readonly root: string
-  readonly store: ConfigStore
-  readonly #trust: TrustStore
+  readonly store: WorkspaceStore
   readonly #git: GitClient
 
-  constructor(options: { root: string; store: ConfigStore; trust: TrustStore; git?: GitClient }) {
+  constructor(options: { root: string; store: WorkspaceStore; git?: GitClient }) {
     this.root = options.root
     this.store = options.store
-    this.#trust = options.trust
     this.#git = options.git ?? new GitClient()
   }
 
@@ -141,14 +135,13 @@ export class WorkspaceRegistry {
 
   async state(): Promise<WorkspaceState> {
     const snapshot = await this.store.read()
-    const trusted = await this.#trust.isTrusted(snapshot.path, snapshot.fingerprint)
-    return { root: this.root, snapshot, trusted, workspaceName: snapshot.config.workspace }
+    return { root: this.root, snapshot, workspaceName: snapshot.config.workspace }
   }
 
   /** Resolves configured entries to paths and availability. `verifyGit` runs `git rev-parse` per repository. */
   async resolveAll(config: WorkspaceConfig, options: { verifyGit: boolean }): Promise<ResolvedRepository[]> {
     const resolved = await Promise.all(config.repositories.map((entry) => this.#resolveEntry(entry, options.verifyGit)))
-    // Detect entries that resolve to the same repository (e.g. a hand-edited config).
+    // Detect entries that resolve to the same repository (e.g. after a directory was moved or replaced by a link).
     const identities = await Promise.all(
       resolved.map((repo) => (repo.canonicalPath ? fileIdentity(repo.canonicalPath) : Promise.resolve(undefined))),
     )
@@ -236,17 +229,14 @@ export class WorkspaceRegistry {
     }
   }
 
-  /** Trusted configuration and its repositories, or CONFIG_UNTRUSTED. */
-  async trustedRepositories(options: {
-    verifyGit: boolean
-  }): Promise<{ state: WorkspaceState; repositories: ResolvedRepository[] }> {
+  /** The registry and its resolved repositories. */
+  async load(options: { verifyGit: boolean }): Promise<{ state: WorkspaceState; repositories: ResolvedRepository[] }> {
     const state = await this.state()
-    if (!state.trusted) throw untrustedError(state)
     return { state, repositories: await this.resolveAll(state.snapshot.config, options) }
   }
 
   async get(name: string, options: { verifyGit: boolean }): Promise<ResolvedRepository> {
-    const { repositories } = await this.trustedRepositories(options)
+    const { repositories } = await this.load(options)
     const folded = name.toLowerCase()
     const repo = repositories.find((candidate) => candidate.name.toLowerCase() === folded)
     if (!repo) {
@@ -273,52 +263,46 @@ export class WorkspaceRegistry {
       )
     const identity = await fileIdentity(root)
     const name = requestedName ?? deriveRepositoryName(root)
-    const storedPath = platform.path.isAbsolute(expanded) ? root : relativePosix(this.root, root)
+    // The registry is keyed by the workspace's absolute root, so repository paths are stored absolute and canonical.
+    const storedPath = root
 
     let result: AddResult | undefined
-    await this.store
-      .update(async (snapshot) => {
-        await this.#assertMutable(snapshot)
-        const config = snapshot.config
-        if (config.repositories.length >= MAX_REPOSITORIES)
-          throw new WorkspaceError("CONFIG_INVALID", `At most ${MAX_REPOSITORIES} repositories can be registered.`)
-        const existing = await this.resolveAll(config, { verifyGit: false })
-        for (const repo of existing) {
-          if (!repo.canonicalPath) continue
-          const otherIdentity: FileIdentity | undefined = await fileIdentity(repo.canonicalPath)
-          if (samePath(repo.canonicalPath, root) || sameIdentity(identity, otherIdentity)) {
-            throw new WorkspaceError(
-              "DUPLICATE_REPOSITORY",
-              `This repository is already registered as "${repo.name}" (${repo.canonicalPath}).`,
-            )
-          }
-        }
-        const collision = config.repositories.find((entry) => entry.name.toLowerCase() === name.toLowerCase())
-        if (collision) {
+    await this.store.update(async (snapshot) => {
+      const config = snapshot.config
+      if (config.repositories.length >= MAX_REPOSITORIES)
+        throw new WorkspaceError("CONFIG_INVALID", `At most ${MAX_REPOSITORIES} repositories can be registered.`)
+      const existing = await this.resolveAll(config, { verifyGit: false })
+      for (const repo of existing) {
+        if (!repo.canonicalPath) continue
+        const otherIdentity: FileIdentity | undefined = await fileIdentity(repo.canonicalPath)
+        if (samePath(repo.canonicalPath, root) || sameIdentity(identity, otherIdentity)) {
           throw new WorkspaceError(
-            "NAME_COLLISION",
-            `A repository named "${collision.name}" is already registered. Choose another name with --name <name>.`,
+            "DUPLICATE_REPOSITORY",
+            `This repository is already registered as "${repo.name}" (${repo.canonicalPath}).`,
           )
         }
-        const containers = existing.filter(
-          (repo) => repo.canonicalPath && !samePath(repo.canonicalPath, root) && isWithin(repo.canonicalPath, root),
+      }
+      const collision = config.repositories.find((entry) => entry.name.toLowerCase() === name.toLowerCase())
+      if (collision) {
+        throw new WorkspaceError(
+          "NAME_COLLISION",
+          `A repository named "${collision.name}" is already registered. Choose another name with --name <name>.`,
         )
-        const nestedIn = containers.sort((a, b) => (b.canonicalPath?.length ?? 0) - (a.canonicalPath?.length ?? 0))[0]
-          ?.name
-        const contains = existing
-          .filter(
-            (repo) => repo.canonicalPath && !samePath(repo.canonicalPath, root) && isWithin(root, repo.canonicalPath),
-          )
-          .map((repo) => repo.name)
-        const entry: RepositoryEntry = description
-          ? { name, path: storedPath, description }
-          : { name, path: storedPath }
-        result = { entry, canonicalPath: root, external: !isWithin(this.root, root), nestedIn, contains }
-        return { ...config, repositories: [...config.repositories, entry] }
-      })
-      .then(async ({ after }) => {
-        if (after?.fingerprint) await this.#trust.trust(after.path, after.fingerprint)
-      })
+      }
+      const containers = existing.filter(
+        (repo) => repo.canonicalPath && !samePath(repo.canonicalPath, root) && isWithin(repo.canonicalPath, root),
+      )
+      const nestedIn = containers.sort((a, b) => (b.canonicalPath?.length ?? 0) - (a.canonicalPath?.length ?? 0))[0]
+        ?.name
+      const contains = existing
+        .filter(
+          (repo) => repo.canonicalPath && !samePath(repo.canonicalPath, root) && isWithin(root, repo.canonicalPath),
+        )
+        .map((repo) => repo.name)
+      const entry: RepositoryEntry = description ? { name, path: storedPath, description } : { name, path: storedPath }
+      result = { entry, canonicalPath: root, external: !isWithin(this.root, root), nestedIn, contains }
+      return { ...config, repositories: [...config.repositories, entry] }
+    })
     if (!result) throw new WorkspaceError("CONFIG_INVALID", "Repository was not registered.")
     return result
   }
@@ -326,8 +310,7 @@ export class WorkspaceRegistry {
   async remove(name: string): Promise<RepositoryEntry> {
     if (typeof name !== "string" || name.length === 0) throw new WorkspaceError("USAGE", "Repository name is required.")
     let removed: RepositoryEntry | undefined
-    const { after } = await this.store.update(async (snapshot) => {
-      await this.#assertMutable(snapshot)
+    await this.store.update((snapshot) => {
       const folded = name.toLowerCase()
       removed = snapshot.config.repositories.find((entry) => entry.name.toLowerCase() === folded)
       if (!removed) {
@@ -339,42 +322,8 @@ export class WorkspaceRegistry {
       }
       return { ...snapshot.config, repositories: snapshot.config.repositories.filter((entry) => entry !== removed) }
     })
-    if (after?.fingerprint) await this.#trust.trust(after.path, after.fingerprint)
     if (!removed) throw new WorkspaceError("UNKNOWN_REPOSITORY", `No registered repository named "${name}".`)
     return removed
-  }
-
-  /**
-   * Marks the current configuration as trusted, but only if its fingerprint
-   * still starts with `prefix` (the value the user reviewed). This closes the
-   * window between reviewing and trusting.
-   */
-  async trust(prefix: string): Promise<WorkspaceState> {
-    const normalized = prefix.trim().toLowerCase()
-    if (!/^[0-9a-f]+$/.test(normalized) || normalized.length < MIN_FINGERPRINT_PREFIX) {
-      throw new WorkspaceError(
-        "USAGE",
-        `Provide at least the first ${MIN_FINGERPRINT_PREFIX} characters of the fingerprint shown by /repo trust.`,
-      )
-    }
-    const state = await this.state()
-    if (!state.snapshot.fingerprint)
-      throw new WorkspaceError("USAGE", "There is no workspace configuration file to trust.")
-    if (!state.snapshot.fingerprint.startsWith(normalized)) {
-      throw new WorkspaceError(
-        "CONFIG_FINGERPRINT_MISMATCH",
-        `The configuration changed since it was reviewed (current fingerprint ${shortFingerprint(state.snapshot.fingerprint)}). Review it again with /repo trust.`,
-      )
-    }
-    await this.#trust.trust(state.snapshot.path, state.snapshot.fingerprint)
-    return { ...state, trusted: true }
-  }
-
-  async #assertMutable(snapshot: ConfigSnapshot): Promise<void> {
-    if (!snapshot.exists) return
-    if (!(await this.#trust.isTrusted(snapshot.path, snapshot.fingerprint))) {
-      throw untrustedError({ root: this.root, snapshot, trusted: false, workspaceName: snapshot.config.workspace })
-    }
   }
 
   /** The registered repository that contains `absolutePath` (deepest match), if any. */
@@ -390,15 +339,6 @@ export class WorkspaceRegistry {
     }
     return best
   }
-}
-
-export function untrustedError(state: WorkspaceState): WorkspaceError {
-  const fp = state.snapshot.fingerprint ? shortFingerprint(state.snapshot.fingerprint) : "unknown"
-  return new WorkspaceError(
-    "CONFIG_UNTRUSTED",
-    `The workspace configuration (${state.snapshot.path}) was created or changed outside this plugin and is not trusted yet ` +
-      `(fingerprint ${fp}). Review it with /repo trust, then accept it with /repo trust ${fp}.`,
-  )
 }
 
 /**

@@ -1,4 +1,3 @@
-import { relativePosix } from "../security/path-validator.js";
 import { booleanFlag, expectPositionals, parseArgs, stringFlag } from "./parser.js";
 export const ADD_USAGE = "/repo add <path> [--name <name>] [--description <text>] [--no-access]";
 export async function repoAdd(context, tokens) {
@@ -14,7 +13,7 @@ export async function repoAdd(context, tokens) {
     const lines = [
         `Registered repository "${result.entry.name}"`,
         `  Path: ${result.canonicalPath}`,
-        `  Stored as: ${result.entry.path} (in ${relativePosix(context.registry.root, context.registry.store.file)})`,
+        `  Workspace: ${context.registry.root} (registry kept in OpenCode's plugin storage, not in the project)`,
     ];
     if (result.entry.description)
         lines.push(`  Description: ${result.entry.description}`);

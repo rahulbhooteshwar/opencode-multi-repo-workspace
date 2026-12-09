@@ -3,8 +3,7 @@
  *
  * Contains only metadata: workspace name, repository names, paths,
  * descriptions, availability, and which instruction files exist. It never
- * contains file contents, Git output, or anything from an untrusted
- * configuration.
+ * contains file contents or Git output.
  */
 import { describeAvailability, type ResolvedRepository, type WorkspaceState } from "./registry.ts"
 import type { InstructionFileInfo } from "./instructions.ts"
@@ -27,14 +26,6 @@ export function buildAgentContext(
   state: WorkspaceState,
   repositories: readonly ContextRepository[],
 ): string | undefined {
-  if (!state.trusted) {
-    return [
-      "<multi-repo-workspace>",
-      "A multi-repo workspace configuration exists but the user has not trusted it, so no repositories are loaded.",
-      "If the user asks about other repositories, tell them to review it with `/repo trust`.",
-      "</multi-repo-workspace>",
-    ].join("\n")
-  }
   if (repositories.length === 0) return undefined
 
   const lines: string[] = [

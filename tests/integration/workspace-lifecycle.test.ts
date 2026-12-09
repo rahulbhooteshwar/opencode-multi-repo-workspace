@@ -3,11 +3,12 @@
  * driven through the `/repo` command and the agent tools.
  */
 import assert from "node:assert/strict"
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, renameSync, rmSync } from "node:fs"
 import path from "node:path"
 import { describe, it } from "node:test"
 
 import { resolveWorkspaceRoot, setupWorkspacePlugin } from "../../src/plugin.ts"
+import { WorkspaceStore } from "../../src/workspace/storage.ts"
 import { FakeHost, createRepo, git, tempDir, write } from "../helpers/fixtures.ts"
 
 interface Env {
@@ -83,11 +84,7 @@ describe("workspace lifecycle", () => {
 
       const removed = await env.host.run("remove shared-library")
       assert.match(removed.text, /Unregistered repository "shared-library"/)
-      const config = JSON.parse(
-        readFileSync(path.join(env.root, ".opencode", "multi-repo-workspace.json"), "utf8"),
-      ) as {
-        repositories: { name: string }[]
-      }
+      const { config } = await new WorkspaceStore(env.root, env.host.storage).read()
       assert.deepEqual(
         config.repositories.map((entry) => entry.name),
         ["frontend", "backend"],
@@ -101,15 +98,13 @@ describe("workspace lifecycle", () => {
     }
   })
 
-  it("supports absolute paths, ~ paths are stored absolute, and --name/--description", async () => {
+  it("supports absolute paths and --name/--description; stores canonical absolute paths", async () => {
     const env = await workspace()
     try {
       const absolute = path.join(env.base, "backend")
       const message = await env.host.run(`add "${absolute}" --name api --description "Backend API"`)
       assert.match(message.text, /Registered repository "api"/)
-      const config = JSON.parse(
-        readFileSync(path.join(env.root, ".opencode", "multi-repo-workspace.json"), "utf8"),
-      ) as unknown
+      const { config } = await new WorkspaceStore(env.root, env.host.storage).read()
       assert.deepEqual(config, {
         version: 1,
         workspace: "my-workspace",
@@ -131,7 +126,7 @@ describe("workspace lifecycle", () => {
       const list = (await env.host.run("list")).text
       assert.match(
         list,
-        /frontend\n {2}Path: .*\n {2}Status: missing \(moved or deleted\?\)\n {2}Configured path: \.\.\/frontend/,
+        /frontend\n {2}Path: .*\n {2}Status: missing \(moved or deleted\?\)\n {2}Configured path: .*\/frontend\n/,
       )
       assert.match(list, /Fix: \/repo remove frontend, then \/repo add <new location> --name frontend/)
       assert.match(list, /shared-library[\s\S]*Status: no longer a Git repository/)
@@ -243,36 +238,6 @@ describe("agent integration", () => {
     }
   })
 
-  it("requires trust for a configuration that arrived from elsewhere (e.g. git pull)", async () => {
-    const env = await workspace()
-    try {
-      write(
-        path.join(env.root, ".opencode", "multi-repo-workspace.json"),
-        JSON.stringify({
-          version: 1,
-          workspace: "team",
-          repositories: [{ name: "backend", path: "../backend", description: "API" }],
-        }),
-      )
-      const list = (await env.host.run("list")).text
-      assert.match(list, /NOT trusted/)
-      assert.match(list, /- backend: \.\.\/backend — API/)
-      const [context] = await env.host.systemContext()
-      assert.ok(context && !context.includes("../backend") && /not trusted/.test(context))
-      assert.match(await env.host.callTool("repo_status", { name: "backend" }), /not trusted/)
-      assert.match((await env.host.run("add ../frontend")).text, /not trusted/)
-
-      const review = (await env.host.run("trust")).text
-      const fingerprint = /\/repo trust ([0-9a-f]{12})/.exec(review)?.[1]
-      assert.ok(fingerprint)
-      assert.match((await env.host.run(`trust ${fingerprint}`)).text, /Trusted the workspace configuration/)
-      assert.match((await env.host.run("list")).text, /backend\n {2}Description: API/)
-      assert.match((await env.host.run("trust")).text, /is trusted/)
-    } finally {
-      env.cleanup()
-    }
-  })
-
   it("finds the workspace root from a subdirectory of the project", async () => {
     const env = await workspace()
     try {
@@ -281,7 +246,8 @@ describe("agent integration", () => {
       mkdirSync(sub, { recursive: true })
       assert.equal(await resolveWorkspaceRoot({ directory: sub, projectDirectory: env.root }), env.root)
       assert.equal(await resolveWorkspaceRoot({ directory: sub, projectDirectory: undefined }), sub)
-      writeFileSync(path.join(env.root, "x"), "")
+      // A project rooted at the file-system root (no real project) is ignored.
+      assert.equal(await resolveWorkspaceRoot({ directory: sub, projectDirectory: "/" }), sub)
     } finally {
       env.cleanup()
     }

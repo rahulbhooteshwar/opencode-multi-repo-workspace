@@ -1,17 +1,8 @@
 import assert from "node:assert/strict"
-import { readFileSync, statSync } from "node:fs"
-import path from "node:path"
 import { describe, it } from "node:test"
 
-import {
-  ConfigStore,
-  serializeConfig,
-  validateConfig,
-  validateDescription,
-  validateRepositoryName,
-} from "../../src/workspace/configuration.ts"
+import { validateConfig, validateDescription, validateRepositoryName } from "../../src/workspace/configuration.ts"
 import { isWorkspaceError } from "../../src/utils/errors.ts"
-import { tempDir, write } from "../helpers/fixtures.ts"
 
 const valid = {
   version: 1,
@@ -85,80 +76,5 @@ describe("validateConfig", () => {
       )
     }
     assert.equal(validateDescription("  Backend API  "), "Backend API")
-  })
-})
-
-describe("ConfigStore persistence", () => {
-  it("returns a default configuration when absent", async () => {
-    const { dir, cleanup } = tempDir()
-    try {
-      const snapshot = await new ConfigStore(dir).read()
-      assert.equal(snapshot.exists, false)
-      assert.equal(snapshot.fingerprint, undefined)
-      assert.equal(snapshot.config.workspace, path.basename(dir))
-    } finally {
-      cleanup()
-    }
-  })
-
-  it("writes atomically with restrictive permissions and round-trips", async () => {
-    const { dir, cleanup } = tempDir()
-    try {
-      const store = new ConfigStore(dir)
-      const { after } = await store.update(() => validateConfig(valid))
-      assert.ok(after?.fingerprint)
-      const text = readFileSync(store.file, "utf8")
-      assert.equal(text, serializeConfig(validateConfig(valid)))
-      if (process.platform !== "win32") {
-        assert.equal(statSync(store.file).mode & 0o777, 0o600)
-        assert.equal(statSync(store.directory).mode & 0o777, 0o700)
-      }
-      const snapshot = await store.read()
-      assert.deepEqual(snapshot.config, validateConfig(valid))
-      assert.equal(snapshot.fingerprint, after.fingerprint)
-    } finally {
-      cleanup()
-    }
-  })
-
-  it("does not write when the mutator aborts, and leaves no temp files", async () => {
-    const { dir, cleanup } = tempDir()
-    try {
-      const store = new ConfigStore(dir)
-      await store.update(() => undefined)
-      await assert.rejects(
-        store.update(() => {
-          throw new Error("boom")
-        }),
-      )
-      const { readdirSync } = await import("node:fs")
-      assert.deepEqual(readdirSync(store.directory), [])
-    } finally {
-      cleanup()
-    }
-  })
-
-  it("rejects invalid JSON and oversized files", async () => {
-    const { dir, cleanup } = tempDir()
-    try {
-      const store = new ConfigStore(dir)
-      write(store.file, "{ not json")
-      await assert.rejects(store.read(), (error: unknown) => isWorkspaceError(error, "CONFIG_INVALID"))
-      write(store.file, JSON.stringify({ ...valid, workspace: "x", pad: "y".repeat(300_000) }))
-      await assert.rejects(store.read(), (error: unknown) => isWorkspaceError(error, "CONFIG_INVALID"))
-    } finally {
-      cleanup()
-    }
-  })
-})
-
-describe("shipped example", () => {
-  it("examples/multi-repo-workspace.json is a valid configuration", () => {
-    const raw = readFileSync(new URL("../../examples/multi-repo-workspace.json", import.meta.url), "utf8")
-    const config = validateConfig(JSON.parse(raw))
-    assert.deepEqual(
-      config.repositories.map((entry) => entry.name),
-      ["frontend", "backend", "shared-library"],
-    )
   })
 })

@@ -15,7 +15,7 @@ import { repoInfo } from "./repo-info.ts"
 import { repoList } from "./repo-list.ts"
 import { repoRemove } from "./repo-remove.ts"
 import { repoStatus } from "./repo-status.ts"
-import { repoTrust } from "./repo-trust.ts"
+import { repoReset } from "./repo-reset.ts"
 
 export type { CommandContext } from "./context.ts"
 
@@ -28,7 +28,7 @@ const HANDLERS: Readonly<Record<string, (context: CommandContext, tokens: readon
   status: repoStatus,
   diff: repoDiff,
   info: repoInfo,
-  trust: repoTrust,
+  reset: repoReset,
   access: repoAccess,
   grant: repoAccess,
 }

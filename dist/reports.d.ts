@@ -15,7 +15,6 @@ export interface ReportDeps {
 }
 /** Sanitizes control characters and bounds the size of a report. */
 export declare function clamp(text: string, max?: number): string;
-export declare function untrustedReport(state: WorkspaceState): string;
 export declare function listReport(state: WorkspaceState, repositories: readonly ResolvedRepository[], deps: ReportDeps): Promise<string>;
 export declare function statusReport(repo: ResolvedRepository, deps: ReportDeps): Promise<string>;
 export interface DiffReportOptions {

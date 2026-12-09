@@ -14,7 +14,7 @@ import { repoInfo } from "./repo-info.js";
 import { repoList } from "./repo-list.js";
 import { repoRemove } from "./repo-remove.js";
 import { repoStatus } from "./repo-status.js";
-import { repoTrust } from "./repo-trust.js";
+import { repoReset } from "./repo-reset.js";
 const HANDLERS = {
     add: repoAdd,
     list: repoList,
@@ -24,7 +24,7 @@ const HANDLERS = {
     status: repoStatus,
     diff: repoDiff,
     info: repoInfo,
-    trust: repoTrust,
+    reset: repoReset,
     access: repoAccess,
     grant: repoAccess,
 };

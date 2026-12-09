@@ -14,12 +14,12 @@ describe("registration path security", () => {
   it("registers a repository outside the workspace without granting anything (metadata only)", async () => {
     const ws = createWorkspace()
     try {
-      createRepo(path.join(ws.base, "outside"))
-      const result = await ws.registry.add({ path: "../outside" })
+      const outside = createRepo(path.join(ws.base, "outside-repo"))
+      const result = await ws.registry.add({ path: "../outside-repo", name: "outside" })
       assert.equal(result.external, true)
       const snapshot = await ws.store.read()
       // The only persisted data is name/path metadata.
-      assert.deepEqual(snapshot.config.repositories, [{ name: "outside", path: "../outside" }])
+      assert.deepEqual(snapshot.config.repositories, [{ name: "outside", path: outside }])
     } finally {
       ws.cleanup()
     }
@@ -116,7 +116,7 @@ describe("registration path security", () => {
       symlinkSync(real, path.join(ws.base, "link"))
       const result = await ws.registry.add({ path: "../link", name: "linked" })
       assert.equal(result.canonicalPath, real)
-      assert.equal(result.entry.path, "../real-repo")
+      assert.equal(result.entry.path, real)
     } finally {
       ws.cleanup()
     }

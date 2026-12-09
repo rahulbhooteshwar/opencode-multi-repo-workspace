@@ -7,7 +7,7 @@
  * here to edit permission rules, reply to permission requests, or update
  * session permissions.
  */
-import type { KeyValueStore } from "./workspace/trust.ts"
+import type { KeyValueStore } from "./workspace/storage.ts"
 
 export interface Registration {
   dispose(): Promise<void>

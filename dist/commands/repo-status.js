@@ -1,4 +1,4 @@
-import { clamp, statusReport, untrustedReport } from "../reports.js";
+import { clamp, statusReport } from "../reports.js";
 import { expectPositionals, parseArgs } from "./parser.js";
 export const STATUS_USAGE = "/repo status [name]";
 export async function repoStatus(context, tokens) {
@@ -10,8 +10,6 @@ export async function repoStatus(context, tokens) {
         return statusReport(repo, context.deps);
     }
     const state = await context.registry.state();
-    if (!state.trusted)
-        return untrustedReport(state);
     const repositories = await context.registry.resolveAll(state.snapshot.config, { verifyGit: true });
     if (repositories.length === 0)
         return "No repositories registered. Add one with /repo add <path>.";

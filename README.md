@@ -67,7 +67,7 @@ shared-library
 
 ## Features
 
-- **`/repo` command**: `add`, `list`, `remove`, `status`, `diff`, `info`, `trust`, `help`.
+- **`/repo` command**: `add`, `list`, `remove`, `status`, `diff`, `info`, `access`, `reset`, `help`.
 - **Independent repositories**: each repository is registered by its own Git root. Every Git command runs against
   that root (`git -C <root>`). The plugin never builds a superproject, never touches `.git`, and never assumes the
   current directory is the repository it is working on.
@@ -86,8 +86,9 @@ shared-library
 - **Sensitive file protection**: `.env*`, private keys, SSH/cloud/Git credentials, tokens, secret stores and password
   files are never shown in status, diffs or context. An escalate-only permission hook makes OpenCode ask before the
   agent reads or edits such files inside registered repositories.
-- **Configuration trust**: a workspace configuration created or changed outside the plugin (a `git pull`, another
-  tool, a teammate's commit) has no effect until you review and accept it.
+- **Nothing in your project**: the registry is kept in OpenCode's own plugin storage (its database, next to its
+  project and session records), one entry per workspace folder. No file is added to the repository, so nothing can be
+  committed, pulled or edited out of band.
 
 ## Prerequisites
 
@@ -161,8 +162,8 @@ opencode plugin add github:rahulbhooteshwar/opencode-multi-repo-workspace
 opencode plugin remove github:rahulbhooteshwar/opencode-multi-repo-workspace
 ```
 
-Use the same specifier you installed with (including any `#ref`). Removing the plugin leaves each workspace's
-`.opencode/multi-repo-workspace.json` in place. It's plain metadata you can delete.
+Use the same specifier you installed with (including any `#ref`). Removing the plugin leaves its registries in
+OpenCode's plugin storage; they are only metadata. Run `/repo reset --yes` in a workspace first if you want them gone.
 
 ### Local development installation
 
@@ -188,39 +189,26 @@ restart OpenCode.
 
 ## Configuration
 
-### Workspace configuration
+### Where the registry lives
 
-`/repo add` and `/repo remove` maintain `<workspace>/.opencode/multi-repo-workspace.json`. You can also write it by
-hand; it then needs one `/repo trust` before it takes effect.
+The registry of repositories is kept in **OpenCode's plugin storage**, not in your project. OpenCode stores it in
+its database (`~/.local/share/opencode/opencode.db` on Linux), next to its own project and session records, scoped to
+this plugin. There is one entry per workspace folder:
 
-```json
-{
-  "version": 1,
-  "workspace": "my-workspace",
-  "repositories": [
-    { "name": "frontend", "path": "../frontend", "description": "Frontend application" },
-    { "name": "backend", "path": "../backend", "description": "Backend API" },
-    { "name": "shared-library", "path": "../shared-library", "description": "Shared components" }
-  ]
-}
-```
+- The **workspace folder** is the OpenCode project root when you open OpenCode anywhere inside a project, so every
+  subfolder shares one registry. Without a project, it's the folder OpenCode was opened in.
+- `/repo add` and `/repo remove` are the only writers. There is no file to edit, commit or pull, so a repository can't
+  smuggle registrations in.
+- Every read is still validated strictly. Unknown fields, wrong types, duplicate names, control characters, more than
+  64 repositories, or data that names a different workspace make the plugin refuse the whole entry, and it explains
+  how to recover with `/repo reset --yes`. Nothing in the registry is ever executed or turned into a permission rule.
+- Repository paths are stored as canonical absolute paths. A repository that is later moved or deleted is reported as
+  missing; re-add it.
+- The registry survives OpenCode restarts and plugin updates. `/repo reset --yes` forgets a workspace's registry. It
+  doesn't touch the repositories or any approvals saved in OpenCode.
 
-| Field                        | Rules                                                                                                               |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `version`                    | Must be `1`.                                                                                                        |
-| `workspace`                  | Display name, 1–64 printable characters. Defaults to the workspace directory's name.                                |
-| `repositories[].name`        | Unique (case-insensitive), 1–63 characters of letters, digits, `.`, `_`, `-`, starting with a letter or digit.      |
-| `repositories[].path`        | Relative to the **workspace root** (the directory containing `.opencode/`), absolute, or `~/…`. Must be a Git root. |
-| `repositories[].description` | Optional, one line, at most 300 characters.                                                                         |
-
-The file is validated strictly. Unknown fields, wrong types, duplicate names, control characters, more than 64
-repositories, or files over 256 KiB cause the whole file to be rejected with an explanation. Nothing in it is ever
-executed or turned into a permission rule. `$schema` is allowed.
-
-The **workspace root** is the OpenCode location directory. If OpenCode was started in a subdirectory, the plugin walks
-up to the project root looking for an existing `.opencode/multi-repo-workspace.json`.
-
-An example lives in [`examples/multi-repo-workspace.json`](examples/multi-repo-workspace.json).
+Earlier versions (0.1 and 0.2) kept `.opencode/multi-repo-workspace.json` in the project. That file is no longer read;
+delete it and re-add your repositories with `/repo add`.
 
 ### Plugin options
 
@@ -268,7 +256,7 @@ with your next prompt.
 | `/repo status [name]`                                                   | Detailed status for one repository, or all.                                                                                                             |
 | `/repo diff <name> [--staged \| --unstaged] [--stat]`                   | Staged and unstaged changes with patches; untracked files are listed by name only.                                                                      |
 | `/repo info <name>`                                                     | Path, branch, upstream, HEAD commit, remotes (credentials redacted), stash count, instruction files.                                                    |
-| `/repo trust [fingerprint]`                                             | Review an untrusted configuration, or accept it.                                                                                                        |
+| `/repo reset --yes`                                                     | Forget every registered repository for this workspace (repositories and saved approvals are untouched).                                                 |
 | `/repo help`                                                            | Command help.                                                                                                                                           |
 
 `/repo add` validation, in order:
@@ -281,8 +269,8 @@ with your next prompt.
 5. It is rejected if the same repository is already registered, under any spelling: compared by canonical path and by
    device/inode.
 6. It is rejected if the name collides with an existing one (case-insensitive); use `--name` to choose another.
-7. The entry is written atomically. The stored path is relative if you gave a relative path, absolute otherwise, and
-   always points at the real directory rather than the symlink.
+7. The entry is saved to OpenCode's plugin storage for this workspace. The stored path is the canonical absolute path
+   of the real directory, never a symlink.
 
 ## Agent integration
 
@@ -301,7 +289,7 @@ Registration is informational and grants no access: OpenCode's permission rules 
 </multi-repo-workspace>
 ```
 
-It contains metadata only. It never includes file contents or Git output, and nothing from an untrusted configuration.
+It contains metadata only. It never includes file contents or Git output.
 The plugin never reads every file in every repository.
 
 ### Tools
@@ -443,7 +431,7 @@ Security is a core requirement of this plugin. The threat model and reporting pr
 | Git execution   | Only `git`, via `spawn` with an argument array and `shell: false`; no string interpolation; literal pathspecs; timeouts and output caps; inherited `GIT_*` variables dropped; `GIT_OPTIONAL_LOCKS=0` (no index writes); repository-configured programs neutralized (`core.fsmonitor`, filter drivers, external diff, textconv, signature programs, network transports).                                            |
 | Sensitive files | Never read, diffed or named. Names in status are hidden behind a count. Defaults can't be removed.                                                                                                                                                                                                                                                                                                                 |
 | Output          | Control characters are escaped, so file names or commit messages can't inject terminal escape sequences or fake lines. Remote URL credentials and token-like strings are redacted. Output size is capped.                                                                                                                                                                                                          |
-| Configuration   | Fixed location; strict schema; symlinked `.opencode` or config file refused; `O_NOFOLLOW` + fstat identity check on read; atomic writes (exclusive temp file, `fsync`, `rename`) with mode `0600` and a `0700` directory; cross-process lock file; SHA-256 trust fingerprints kept in OpenCode's plugin storage, outside the workspace.                                                                            |
+| Registry        | Kept in OpenCode's plugin storage, not in the project (no committable or out-of-band-editable file); keyed by the canonical workspace root; strict schema validation on every read, failing closed with `/repo reset` as recovery; updates serialized per workspace.                                                                                                                                               |
 | Instructions    | `AGENTS.md`/`CLAUDE.md` read only on demand, size-capped, labelled as untrusted project guidance, never parsed as configuration.                                                                                                                                                                                                                                                                                   |
 | Dependencies    | Zero runtime dependencies; `@opencode/plugin` is used for types only.                                                                                                                                                                                                                                                                                                                                              |
 
@@ -468,8 +456,10 @@ Security is a core requirement of this plugin. The threat model and reporting pr
   isn't detected. Add project-specific names with `sensitivePatterns`.
 - **Command output in conversation.** `/repo diff` output (non-sensitive patches) becomes model context with your next
   prompt.
-- **Trust store scope.** Trust fingerprints live in OpenCode's per-plugin storage. Anyone who can write that storage
-  can mark a configuration as trusted. That requires the same access as editing your OpenCode configuration.
+- **Registry storage scope.** The registry lives in OpenCode's plugin storage. Anything that can write OpenCode's
+  database can change it, which requires the same access as editing your OpenCode configuration. Updates are
+  serialized within one OpenCode server process; two separate OpenCode servers editing the same workspace at the
+  same moment could overwrite each other's change.
 - **Platforms.** Tested on Linux. Case-insensitive handling for macOS/Windows is covered by unit tests, not by runs on
   those systems.
 
@@ -488,9 +478,9 @@ src/
 │   ├── repository.ts         Root detection, status, diff, remotes, HEAD
 │   └── status-parser.ts      Porcelain v2 / numstat parsers (pure)
 ├── workspace/
-│   ├── configuration.ts      Schema validation, symlink-safe reads, atomic locked writes
-│   ├── registry.ts           Add/remove/resolve/trust, availability, nesting, duplicate detection
-│   ├── trust.ts              Fingerprint trust store (OpenCode plugin storage)
+│   ├── configuration.ts      Registry schema and strict validation
+│   ├── storage.ts            Registry persistence in OpenCode plugin storage (per workspace)
+│   ├── registry.ts           Add/remove/resolve, availability, nesting, duplicate detection
 │   ├── context.ts            Metadata-only agent context
 │   └── instructions.ts       Safe AGENTS.md/CLAUDE.md reading
 ├── permissions/
@@ -514,7 +504,7 @@ OpenCode v2 APIs used (all public, from `@opencode/plugin`):
 - `ctx.session.hook("context")` adds the workspace summary to agent requests.
 - `ctx.permission.assert` gates repository reads.
 - `ctx.permission.hook("evaluate")` is used only to escalate decisions for sensitive files.
-- `ctx.storage` holds trust fingerprints.
+- `ctx.storage` holds the registry, one entry per workspace folder.
 - `ctx.location` determines the workspace root.
 
 Differences from the reference implementation [add-dir-opencode](https://github.com/0xkuze/add-dir-opencode):
@@ -524,25 +514,25 @@ Differences from the reference implementation [add-dir-opencode](https://github.
 - That plugin can inline instruction files into the prompt. This plugin reads them only on demand, behind a
   permission check.
 - That plugin uses string-prefix path matching. This plugin compares canonical paths segment by segment.
-- This plugin adds the Git integration, configuration trust, and strict validation.
+- This plugin adds the Git integration and strict validation, and keeps its registry out of your project.
 
 ## Troubleshooting
 
-| Symptom                                                       | Cause and fix                                                                                                                                                                                                      |
-| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `/repo` is not a known command                                | The plugin isn't loaded. Check the `plugins` entry, then restart OpenCode (`opencode service restart` for the background service). Start with `--print-logs --log-level info` and look for `loading plugin` lines. |
-| `opencode plugin add` fails with "git dep preparation failed" | The package being installed has a `build`/`prepare`/`install` script. This repository has none; if you forked it, keep them out (`npm run compile` is the build).                                                  |
-| Plugin fails to load: "Unknown multi-repo-workspace option"   | A typo in `options`. Options are validated strictly.                                                                                                                                                               |
-| "is inside the Git repository rooted at …"                    | You pointed at a subdirectory. Register the repository root shown in the message.                                                                                                                                  |
-| "already registered as …"                                     | The same repository through another path or symlink. Use the existing name.                                                                                                                                        |
-| "not trusted yet (fingerprint …)"                             | The config file was created or changed outside the plugin. Review it, run `/repo trust`, then `/repo trust <fingerprint>`.                                                                                         |
-| "refusing to use it … symbolic link"                          | `.opencode/` or the config file is a symlink. Use a real directory and file.                                                                                                                                       |
-| "owned by another user (safe.directory protection)"           | Git refuses repositories owned by other users. Configure `safe.directory` yourself if you trust it. The plugin won't override this.                                                                                |
-| A repository shows `missing (moved or deleted?)`              | `/repo remove <name>`, then `/repo add <new path> --name <name>`.                                                                                                                                                  |
-| "path now resolves somewhere else"                            | A path component became a symlink to another location. The repository is disabled until you re-add it.                                                                                                             |
-| The agent reads other repositories without asking             | That's OpenCode's default (`external_directory` is allowed). Add the `ask` rule shown in [Permission behavior](#permission-behavior).                                                                              |
-| "Workspace configuration is locked by another process"        | Another `/repo add`/`remove` is in progress. A stale `.opencode/multi-repo-workspace.json.lock` is cleared after 30 seconds.                                                                                       |
-| Git commands time out on very large repositories              | Raise `gitTimeoutMs`.                                                                                                                                                                                              |
+| Symptom                                                              | Cause and fix                                                                                                                                                                                                      |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `/repo` is not a known command                                       | The plugin isn't loaded. Check the `plugins` entry, then restart OpenCode (`opencode service restart` for the background service). Start with `--print-logs --log-level info` and look for `loading plugin` lines. |
+| `opencode plugin add` fails with "git dep preparation failed"        | The package being installed has a `build`/`prepare`/`install` script. This repository has none; if you forked it, keep them out (`npm run compile` is the build).                                                  |
+| Plugin fails to load: "Unknown multi-repo-workspace option"          | A typo in `options`. Options are validated strictly.                                                                                                                                                               |
+| "is inside the Git repository rooted at …"                           | You pointed at a subdirectory. Register the repository root shown in the message.                                                                                                                                  |
+| "already registered as …"                                            | The same repository through another path or symlink. Use the existing name.                                                                                                                                        |
+| "The stored workspace registry is invalid"                           | The stored entry failed validation (corrupted or written by something else). Run `/repo reset --yes`, then re-add your repositories.                                                                               |
+| An old `.opencode/multi-repo-workspace.json` is still in the project | Versions 0.1–0.2 used it; 0.3+ ignores it. Delete it and re-add the repositories with `/repo add`.                                                                                                                 |
+| "owned by another user (safe.directory protection)"                  | Git refuses repositories owned by other users. Configure `safe.directory` yourself if you trust it. The plugin won't override this.                                                                                |
+| A repository shows `missing (moved or deleted?)`                     | `/repo remove <name>`, then `/repo add <new path> --name <name>`.                                                                                                                                                  |
+| "path now resolves somewhere else"                                   | A path component became a symlink to another location. The repository is disabled until you re-add it.                                                                                                             |
+| The agent reads other repositories without asking                    | That's OpenCode's default (`external_directory` is allowed). Add the `ask` rule shown in [Permission behavior](#permission-behavior).                                                                              |
+| Repositories registered in a subfolder session don't show up         | The registry belongs to the project root (or the opened folder when there is no project). Open OpenCode in the same project.                                                                                       |
+| Git commands time out on very large repositories                     | Raise `gitTimeoutMs`.                                                                                                                                                                                              |
 
 ## Development and testing
 

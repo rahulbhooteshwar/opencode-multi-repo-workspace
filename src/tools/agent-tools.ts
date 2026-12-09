@@ -104,7 +104,7 @@ export function createAgentTools(deps: ToolDeps): ToolDefinition[] {
     input: { type: "object", properties: {}, additionalProperties: false },
     execute: () =>
       guarded(async () => {
-        const { state, repositories } = await registry.trustedRepositories({ verifyGit: false })
+        const { state, repositories } = await registry.load({ verifyGit: false })
         if (repositories.length === 0)
           return { content: `Workspace "${state.workspaceName}" has no registered repositories.` }
         const lines = [`Workspace "${state.workspaceName}" (root ${state.root}):`]
@@ -135,7 +135,7 @@ export function createAgentTools(deps: ToolDeps): ToolDefinition[] {
     execute: (input, call) =>
       guarded(async () => {
         const name = optionalString(record(input), "name")
-        const { repositories } = await registry.trustedRepositories({ verifyGit: true })
+        const { repositories } = await registry.load({ verifyGit: true })
         const selected = name === undefined ? repositories : [await registry.get(name, { verifyGit: true })]
         if (selected.length === 0) return { content: "No repositories registered." }
         const reports: string[] = []
@@ -276,7 +276,7 @@ export function createAgentTools(deps: ToolDeps): ToolDefinition[] {
       guarded(async () => {
         const raw = requiredString(record(input), "path")
         assertSafePathInput(raw, "path")
-        const { repositories } = await registry.trustedRepositories({ verifyGit: false })
+        const { repositories } = await registry.load({ verifyGit: false })
         const absolute = hostPlatform().path.resolve(registry.root, raw)
         const canonical = await canonicalizeLoose(absolute)
         const repo = WorkspaceRegistry.findRepositoryForPath(repositories, canonical)

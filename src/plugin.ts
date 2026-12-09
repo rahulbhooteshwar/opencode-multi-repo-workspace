@@ -12,7 +12,6 @@
  * ever *requested* (`/repo add`, `/repo access`) through `permission.assert`,
  * so OpenCode's rules and the user's answer decide.
  */
-import { lstat } from "node:fs/promises"
 import path from "node:path"
 
 import { runRepoCommand } from "./commands/index.ts"
@@ -26,39 +25,26 @@ import { canonicalize, isWithin } from "./security/path-validator.ts"
 import { SensitiveFileMatcher } from "./security/sensitive-files.ts"
 import { TOOL_NAMESPACE, createAgentTools } from "./tools/agent-tools.ts"
 import { describeError } from "./utils/errors.ts"
-import { CONFIG_DIRECTORY, CONFIG_FILENAME, ConfigStore } from "./workspace/configuration.ts"
 import { buildAgentContext } from "./workspace/context.ts"
 import { findInstructionFiles } from "./workspace/instructions.ts"
 import { WorkspaceRegistry, type ResolvedRepository } from "./workspace/registry.ts"
-import { TrustStore } from "./workspace/trust.ts"
+import { WorkspaceStore } from "./workspace/storage.ts"
 
 export const PLUGIN_ID = "multi-repo-workspace"
 const CONTEXT_CACHE_MS = 2_000
 
 /**
- * The workspace root is the nearest directory, from the OpenCode location up
- * to (at most) its project root, that already holds the workspace config;
- * otherwise the location directory itself.
+ * The workspace a registry belongs to: the OpenCode project root when the location is inside a project (so every
+ * subdirectory of a repository shares one registry), otherwise the location directory itself.
  */
 export async function resolveWorkspaceRoot(location: HostLocation): Promise<string> {
   const start = await canonicalize(location.directory)
-  let stop = start
-  if (location.projectDirectory !== undefined) {
-    try {
-      const project = await canonicalize(location.projectDirectory)
-      if (path.dirname(project) !== project && isWithin(project, start)) stop = project
-    } catch {
-      // Project directory unavailable: only the location is considered.
-    }
-  }
-  for (let current = start; ; current = path.dirname(current)) {
-    try {
-      await lstat(path.join(current, CONFIG_DIRECTORY, CONFIG_FILENAME))
-      return current
-    } catch {
-      // keep walking
-    }
-    if (current === stop || path.dirname(current) === current) break
+  if (location.projectDirectory === undefined) return start
+  try {
+    const project = await canonicalize(location.projectDirectory)
+    if (path.dirname(project) !== project && isWithin(project, start)) return project
+  } catch {
+    // Project directory unavailable: use the location.
   }
   return start
 }
@@ -66,20 +52,18 @@ export async function resolveWorkspaceRoot(location: HostLocation): Promise<stri
 /** Short-lived cache so the per-request context hook stays cheap. */
 class WorkspaceSnapshotCache {
   readonly #registry: WorkspaceRegistry
-  #value: { marker: string; at: number; context: string | undefined; repositories: ResolvedRepository[] } | undefined
+  #value: { revision: number; at: number; context: string | undefined; repositories: ResolvedRepository[] } | undefined
 
   constructor(registry: WorkspaceRegistry) {
     this.#registry = registry
   }
 
   async #load(): Promise<{ context: string | undefined; repositories: ResolvedRepository[] }> {
-    const marker = await this.#registry.store.marker()
+    const revision = this.#registry.store.revision
     const now = Date.now()
-    if (this.#value && this.#value.marker === marker && now - this.#value.at < CONTEXT_CACHE_MS) return this.#value
+    if (this.#value && this.#value.revision === revision && now - this.#value.at < CONTEXT_CACHE_MS) return this.#value
     const state = await this.#registry.state()
-    const repositories = state.trusted
-      ? await this.#registry.resolveAll(state.snapshot.config, { verifyGit: false })
-      : []
+    const repositories = await this.#registry.resolveAll(state.snapshot.config, { verifyGit: false })
     const withInstructions = await Promise.all(
       repositories.map(async (repo) => ({
         repo,
@@ -87,9 +71,8 @@ class WorkspaceSnapshotCache {
           repo.canonicalPath && repo.availability.status === "ok" ? await findInstructionFiles(repo.canonicalPath) : [],
       })),
     )
-    const context =
-      state.snapshot.exists || repositories.length > 0 ? buildAgentContext(state, withInstructions) : undefined
-    this.#value = { marker, at: now, context, repositories }
+    const context = buildAgentContext(state, withInstructions)
+    this.#value = { revision, at: now, context, repositories }
     return this.#value
   }
 
@@ -113,8 +96,7 @@ export async function setupWorkspacePlugin(host: PluginHost): Promise<() => Prom
   const git = new GitClient({ timeoutMs: options.gitTimeoutMs })
   const registry = new WorkspaceRegistry({
     root,
-    store: new ConfigStore(root),
-    trust: new TrustStore(host.storage),
+    store: new WorkspaceStore(root, host.storage),
     git,
   })
   const cache = new WorkspaceSnapshotCache(registry)
@@ -140,7 +122,7 @@ export async function setupWorkspacePlugin(host: PluginHost): Promise<() => Prom
     registrations.push(
       await host.registerCommand({
         name: "repo",
-        description: "manage the multi-repo workspace: add, list, remove, status, diff, info, access, trust, help",
+        description: "manage the multi-repo workspace: add, list, remove, status, diff, info, access, reset, help",
         execute: async ({ sessionID, text }) => {
           const outcome = await runRepoCommand(
             {

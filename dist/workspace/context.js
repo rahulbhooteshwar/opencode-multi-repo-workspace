@@ -3,8 +3,7 @@
  *
  * Contains only metadata: workspace name, repository names, paths,
  * descriptions, availability, and which instruction files exist. It never
- * contains file contents, Git output, or anything from an untrusted
- * configuration.
+ * contains file contents or Git output.
  */
 import { describeAvailability } from "./registry.js";
 export const TOOL_NAMES = {
@@ -16,14 +15,6 @@ export const TOOL_NAMES = {
     forPath: "workspace_repo_for_path",
 };
 export function buildAgentContext(state, repositories) {
-    if (!state.trusted) {
-        return [
-            "<multi-repo-workspace>",
-            "A multi-repo workspace configuration exists but the user has not trusted it, so no repositories are loaded.",
-            "If the user asks about other repositories, tell them to review it with `/repo trust`.",
-            "</multi-repo-workspace>",
-        ].join("\n");
-    }
     if (repositories.length === 0)
         return undefined;
     const lines = [

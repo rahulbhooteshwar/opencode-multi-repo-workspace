@@ -21,9 +21,8 @@ import type {
 } from "../../src/host.ts"
 import { GitClient } from "../../src/git/git-client.ts"
 import { SensitiveFileMatcher } from "../../src/security/sensitive-files.ts"
-import { ConfigStore } from "../../src/workspace/configuration.ts"
 import { WorkspaceRegistry } from "../../src/workspace/registry.ts"
-import { MemoryStore, TrustStore } from "../../src/workspace/trust.ts"
+import { MemoryStore, WorkspaceStore } from "../../src/workspace/storage.ts"
 
 export function tempDir(prefix = "mrw-"): { dir: string; cleanup: () => void } {
   const dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), prefix)))
@@ -66,8 +65,7 @@ export function write(file: string, content: string): void {
 export interface TestWorkspace {
   readonly base: string
   readonly root: string
-  readonly store: ConfigStore
-  readonly trust: TrustStore
+  readonly store: WorkspaceStore
   readonly kv: MemoryStore
   readonly registry: WorkspaceRegistry
   readonly matcher: SensitiveFileMatcher
@@ -81,11 +79,10 @@ export function createWorkspace(): TestWorkspace {
   const root = path.join(base, "workspace")
   mkdirSync(root)
   const kv = new MemoryStore()
-  const trust = new TrustStore(kv)
-  const store = new ConfigStore(root, { lockTimeoutMs: 10_000 })
+  const store = new WorkspaceStore(root, kv)
   const gitClient = new GitClient()
-  const registry = new WorkspaceRegistry({ root, store, trust, git: gitClient })
-  return { base, root, store, trust, kv, registry, matcher: new SensitiveFileMatcher(), git: gitClient, cleanup }
+  const registry = new WorkspaceRegistry({ root, store, git: gitClient })
+  return { base, root, store, kv, registry, matcher: new SensitiveFileMatcher(), git: gitClient, cleanup }
 }
 
 export type PermissionDecider = (input: PermissionAssertion) => Promise<void> | void

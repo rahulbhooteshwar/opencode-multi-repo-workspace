@@ -1,4 +1,4 @@
-import { clamp, statusReport, untrustedReport } from "../reports.ts"
+import { clamp, statusReport } from "../reports.ts"
 import { expectPositionals, parseArgs } from "./parser.ts"
 import type { CommandContext } from "./context.ts"
 
@@ -13,7 +13,6 @@ export async function repoStatus(context: CommandContext, tokens: readonly strin
     return statusReport(repo, context.deps)
   }
   const state = await context.registry.state()
-  if (!state.trusted) return untrustedReport(state)
   const repositories = await context.registry.resolveAll(state.snapshot.config, { verifyGit: true })
   if (repositories.length === 0) return "No repositories registered. Add one with /repo add <path>."
   const reports: string[] = []

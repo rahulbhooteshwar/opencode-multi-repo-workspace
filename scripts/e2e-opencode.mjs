@@ -22,7 +22,7 @@
  *     rejecting it blocks the read.
  */
 import { execFileSync, spawn } from "node:child_process"
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import http from "node:http"
 import net from "node:net"
 import os from "node:os"
@@ -500,6 +500,24 @@ async function main() {
     check(
       !JSON.stringify(saved).includes(`${path.join(base, "backend")}/*`),
       "nothing was saved for backend (registered without approving access)",
+    )
+
+    // The registry lives in OpenCode's own storage: nothing in the project, and it survives the restart.
+    check(
+      !existsSync(path.join(workspace, ".opencode", "multi-repo-workspace.json")),
+      "no registry file was written into the project",
+    )
+    const session3 = (await api("POST", "/session", {})).data.id
+    const before3 = (await api("GET", `/session/${session3}/inbox`)).data.length
+    await api("POST", `/session/${session3}/command`, { name: "repo", text: "list" })
+    const relisted = await until("/repo list after restart", async () => {
+      const items = (await api("GET", `/session/${session3}/inbox`)).data
+      return items.length > before3 ? items[items.length - 1].payload.text : undefined
+    })
+    check(
+      ["frontend", "backend", "shared-library"].every((name) => relisted.includes(`\n${name}\n`)),
+      "after restarting OpenCode, the registry (kept in OpenCode's database) still lists all repositories",
+      relisted,
     )
     console.log("\nAll end-to-end checks passed.")
   } finally {

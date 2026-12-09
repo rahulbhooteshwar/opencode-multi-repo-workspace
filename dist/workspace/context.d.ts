@@ -3,8 +3,7 @@
  *
  * Contains only metadata: workspace name, repository names, paths,
  * descriptions, availability, and which instruction files exist. It never
- * contains file contents, Git output, or anything from an untrusted
- * configuration.
+ * contains file contents or Git output.
  */
 import { type ResolvedRepository, type WorkspaceState } from "./registry.ts";
 import type { InstructionFileInfo } from "./instructions.ts";

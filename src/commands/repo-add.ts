@@ -1,4 +1,3 @@
-import { relativePosix } from "../security/path-validator.ts"
 import { booleanFlag, expectPositionals, parseArgs, stringFlag } from "./parser.ts"
 import type { CommandContext } from "./context.ts"
 
@@ -17,7 +16,7 @@ export async function repoAdd(context: CommandContext, tokens: readonly string[]
   const lines = [
     `Registered repository "${result.entry.name}"`,
     `  Path: ${result.canonicalPath}`,
-    `  Stored as: ${result.entry.path} (in ${relativePosix(context.registry.root, context.registry.store.file)})`,
+    `  Workspace: ${context.registry.root} (registry kept in OpenCode's plugin storage, not in the project)`,
   ]
   if (result.entry.description) lines.push(`  Description: ${result.entry.description}`)
   if (result.nestedIn)

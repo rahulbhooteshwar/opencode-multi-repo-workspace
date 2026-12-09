@@ -5,7 +5,6 @@ import { displayText, displayValue } from "./utils/display.js";
 import { describeError } from "./utils/errors.js";
 import { findInstructionFiles } from "./workspace/instructions.js";
 import { describeAvailability, isAvailable, } from "./workspace/registry.js";
-import { shortFingerprint } from "./workspace/trust.js";
 export const MAX_REPORT_CHARS = 96 * 1024;
 const MAX_FILES_PER_SECTION = 60;
 const STATUS_CONCURRENCY = 4;
@@ -70,26 +69,6 @@ function unavailableLines(repo) {
         lines.push(`  Fix: /repo remove ${repo.name}, then /repo add <new location> --name ${repo.name}`);
     }
     return lines;
-}
-export function untrustedReport(state) {
-    const fp = state.snapshot.fingerprint ? shortFingerprint(state.snapshot.fingerprint) : "unknown";
-    const lines = [
-        `Workspace: ${state.workspaceName}`,
-        "",
-        "⚠ The workspace configuration was created or changed outside this plugin and is NOT trusted.",
-        `  File: ${state.snapshot.path}`,
-        `  Fingerprint: ${fp}`,
-        "",
-        "Its repositories are not loaded into agent context or tools until you trust it.",
-        "Configured entries (not verified):",
-    ];
-    for (const entry of state.snapshot.config.repositories) {
-        lines.push(`  - ${entry.name}: ${entry.path}${entry.description ? ` — ${entry.description}` : ""}`);
-    }
-    if (state.snapshot.config.repositories.length === 0)
-        lines.push("  (none)");
-    lines.push("", `Review the file, then run: /repo trust ${fp}`);
-    return lines.join("\n");
 }
 export async function listReport(state, repositories, deps) {
     const lines = [`Workspace: ${state.workspaceName}`, `Root: ${state.root}`, ""];

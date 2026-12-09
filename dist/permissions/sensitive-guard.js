@@ -13,7 +13,7 @@ export function createSensitiveGuard(deps) {
             repositories = await deps.repositories();
         }
         catch {
-            return; // Untrusted or unreadable configuration: nothing registered to guard.
+            return; // Unreadable registry: nothing registered to guard.
         }
         if (repositories.length === 0)
             return;

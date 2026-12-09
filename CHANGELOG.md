@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.0
+
+**Breaking:** the registry no longer lives in the project.
+
+- Registered repositories are kept in OpenCode's plugin storage (its database), one entry per workspace folder (the
+  OpenCode project root, or the opened folder when there is no project). Nothing is written into the project.
+- `.opencode/multi-repo-workspace.json` is no longer read. Delete it and re-add repositories with `/repo add`.
+- Removed the configuration trust step and `/repo trust`: only `/repo` commands write the registry.
+- New `/repo reset --yes` to forget a workspace's registry, which is also the way to recover from an invalid stored entry.
+- Repository paths are stored as canonical absolute paths.
+
 ## 0.2.0
 
 - `/repo add` now asks OpenCode for the agent's access to the new repository (`external_directory`, `read`, `edit` on
