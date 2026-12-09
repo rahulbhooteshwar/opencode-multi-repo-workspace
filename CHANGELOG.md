@@ -10,6 +10,7 @@
 - Removed the configuration trust step and `/repo trust`: only `/repo` commands write the registry.
 - New `/repo reset --yes` to forget a workspace's registry, which is also the way to recover from an invalid stored entry.
 - Repository paths are stored as canonical absolute paths.
+- README: corrected update instructions (OpenCode reuses its cached copy on remove + add; use `#main`).
 
 ## 0.2.0
 

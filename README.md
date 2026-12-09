@@ -140,21 +140,41 @@ step whenever one of those scripts exists. A test (`tests/unit/package.test.ts`)
 
 ### Updating
 
-```bash
-opencode plugin update
-```
+Tested with OpenCode 2.4.3:
 
-With a `#main` specifier, OpenCode updates the plugin automatically. For a pinned install, or if
-`opencode plugin check` does not list the plugin (OpenCode 2.4.3 reported "No package plugins found" for a
-Git install in testing), reinstall it:
+- `opencode plugin check` and `opencode plugin update` don't list Git installs, so they never update this plugin.
+- `plugin remove` followed by `plugin add` with the **same** specifier reinstalls the cached old copy.
+
+**Recommended: follow `main`, so updates install themselves.** Switch once:
 
 ```bash
 opencode plugin remove github:rahulbhooteshwar/opencode-multi-repo-workspace
 ```
 
 ```bash
+opencode plugin add 'github:rahulbhooteshwar/opencode-multi-repo-workspace#main'
+```
+
+Then restart OpenCode (`opencode service restart` if you use the background service). From then on, OpenCode checks
+`main` when it starts (and, per its docs, every 24 hours), and installs and loads a newer version. A new specifier
+uses a new cache entry, so this switch also fetches the current version immediately.
+
+**Staying on a plain (pinned) install** means clearing OpenCode's cached copy before reinstalling:
+
+```bash
+opencode plugin remove github:rahulbhooteshwar/opencode-multi-repo-workspace
+```
+
+```bash
+rm -rf ~/.cache/opencode/npm/git-opencode-multi-repo-workspace-*
+```
+
+```bash
 opencode plugin add github:rahulbhooteshwar/opencode-multi-repo-workspace
 ```
+
+If the cache folder name differs on your system, look in `~/.cache/opencode/npm/` (or `$XDG_CACHE_HOME/opencode/npm/`)
+for the entry starting with `git-`.
 
 ### Removing
 
