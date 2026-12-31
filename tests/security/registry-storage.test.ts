@@ -206,15 +206,27 @@ describe("concurrent registry updates", () => {
     }
   })
 
-  it("rejects one of two concurrent registrations of the same repository", async () => {
+  it("rejects one of two concurrent registrations of the same repository under different names", async () => {
     const ws = createWorkspace()
     try {
       createRepo(path.join(ws.base, "dup"))
       const results = await Promise.allSettled([
-        ws.registry.add({ path: "../dup" }),
+        ws.registry.add({ path: "../dup", name: "dup1" }),
         ws.registry.add({ path: "../dup", name: "dup2" }),
       ])
       assert.equal(results.filter((r) => r.status === "fulfilled").length, 1)
+      assert.equal((await ws.store.read()).config.repositories.length, 1)
+    } finally {
+      ws.cleanup()
+    }
+  })
+
+  it("registers once when the same repository is added twice concurrently without a new name", async () => {
+    const ws = createWorkspace()
+    try {
+      createRepo(path.join(ws.base, "dup"))
+      const results = await Promise.all([ws.registry.add({ path: "../dup" }), ws.registry.add({ path: "../dup" })])
+      assert.deepEqual(results.map((result) => result.alreadyRegistered).sort(), [false, true])
       assert.equal((await ws.store.read()).config.repositories.length, 1)
     } finally {
       ws.cleanup()
