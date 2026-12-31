@@ -23,29 +23,14 @@ agent reads them without asking again. `backend` was added with `--no-access`, s
 ```
 
 ```text
-Workspace: my-workspace
-Root: /projects/my-workspace
-
-Registered repositories:
-
-frontend
-  Path: /projects/frontend
-  Branch: feature/login
-  Git: clean
-  Location: outside the workspace root (OpenCode external-directory rules apply)
-
-backend
-  Description: Backend API
-  Path: /projects/backend
-  Branch: develop
-  Git: 1 staged, 3 modified, 1 untracked
-  Location: outside the workspace root (OpenCode external-directory rules apply)
-
-shared-library
-  Path: /projects/shared-library
-  Branch: main
-  Git: clean
-  Location: outside the workspace root (OpenCode external-directory rules apply)
+/repo list: Project "my-workspace" with 3 added repositories
+Repository          │ Branch        │ Local folder         │ Git remote
+my-workspace (root) │ main          │ ~/dev/my-workspace   │ acme/my-workspace
+frontend            │ feature/login │ ~/dev/frontend       │ acme/frontend
+backend             │ develop *     │ ~/dev/backend        │ acme/backend
+shared-library      │ main          │ ~/dev/shared-library │ acme/shared-library
+* uncommitted changes; see /repo status
+backend: Backend API
 ```
 
 ## Contents
@@ -264,14 +249,16 @@ Unknown options or invalid values stop the plugin from loading, so a typo can't 
 
 `/repo` is a server-side command, so it is available wherever OpenCode lists server commands (verified in the
 OpenCode 2.4.3 terminal UI and through its server API). The output appears in the session as a notice headed
-`/repo <subcommand>`. It does **not** start a model turn, but it becomes part of the conversation, so the agent sees it
+`/repo <subcommand>`. The desktop and web apps show a notice as one line and cut off the rest, so each output line is its
+own notice; from the 40th line on, the rest goes into one last notice that only the terminal UI shows in full. Output
+does **not** start a model turn, but it becomes part of the conversation, so the agent sees it
 with your next prompt.
 
 | Command                                                                 | Description                                                                                                                                             |
 | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `/repo add <path> [--name <name>] [--description <text>] [--no-access]` | Register a Git repository, then ask OpenCode for the agent's access to it (skip with `--no-access`). Quote paths with spaces: `/repo add "../my repo"`. |
 | `/repo access <name>`                                                   | Ask OpenCode again for the agent's access to a registered repository (alias: `grant`).                                                                  |
-| `/repo list`                                                            | Registered repositories with path, branch and working-tree summary; flags missing/moved repositories.                                                   |
+| `/repo list`                                                            | Table of the project root and added repositories: branch, folder and, if it fits, Git remote. Flags missing/moved repositories.                         |
 | `/repo remove <name>`                                                   | Unregister a repository. The repository itself is untouched. (Alias: `rm`.)                                                                             |
 | `/repo status [name]`                                                   | Detailed status for one repository, or all.                                                                                                             |
 | `/repo diff <name> [--staged \| --unstaged] [--stat]`                   | Staged and unstaged changes with patches; untracked files are listed by name only.                                                                      |
@@ -286,8 +273,9 @@ with your next prompt.
 3. It is canonicalized: every symlink is resolved, and the target must be an existing directory.
 4. Git must report a non-bare work tree whose root is exactly that directory. A subdirectory of a repository is
    rejected with the containing repository's root in the message, so the parent is never registered silently.
-5. It is rejected if the same repository is already registered, under any spelling: compared by canonical path and by
-   device/inode.
+5. If this project already has the repository, under any spelling (compared by canonical path and by device/inode),
+   nothing is changed. It is an error only if you pass a different `--name` or `--description`. Other projects don't
+   matter: the same repository can be added to any number of them, and can be open as a project itself.
 6. It is rejected if the name collides with an existing one (case-insensitive); use `--name` to choose another.
 7. The entry is saved to OpenCode's plugin storage for this workspace. The stored path is the canonical absolute path
    of the real directory, never a symlink.
@@ -491,6 +479,7 @@ src/
 ├── host.ts                   Narrow PluginHost interface (no way to write permission rules)
 ├── plugin.ts                 Setup: /repo command, tools, context hook, sensitive guard; workspace root discovery
 ├── options.ts                Strict plugin options
+├── notices.ts                Splits output into notices that desktop and terminal clients show in full
 ├── reports.ts                Human-readable list/status/diff/info reports shared by commands and tools
 ├── commands/                 /repo router, quote-aware tokenizer (no shell), one file per subcommand
 ├── git/
@@ -512,7 +501,7 @@ src/
 │   ├── safe-execution.ts     The only process spawner (allowlist, argv, timeout, output cap)
 │   └── redact.ts             Credential redaction
 ├── tools/agent-tools.ts      workspace_* tools
-└── utils/                    Errors, output sanitization
+└── utils/                    Errors, output sanitization, tables
 ```
 
 OpenCode v2 APIs used (all public, from `@opencode/plugin`):
@@ -544,7 +533,7 @@ Differences from the reference implementation [add-dir-opencode](https://github.
 | `opencode plugin add` fails with "git dep preparation failed"        | The package being installed has a `build`/`prepare`/`install` script. This repository has none; if you forked it, keep them out (`npm run compile` is the build).                                                  |
 | Plugin fails to load: "Unknown multi-repo-workspace option"          | A typo in `options`. Options are validated strictly.                                                                                                                                                               |
 | "is inside the Git repository rooted at …"                           | You pointed at a subdirectory. Register the repository root shown in the message.                                                                                                                                  |
-| "already registered as …"                                            | The same repository through another path or symlink. Use the existing name.                                                                                                                                        |
+| "This project already has this repository as …"                      | You added it again with another `--name` or `--description`. Remove it first, then add it again.                                                                                                                   |
 | "The stored workspace registry is invalid"                           | The stored entry failed validation (corrupted or written by something else). Run `/repo reset --yes`, then re-add your repositories.                                                                               |
 | An old `.opencode/multi-repo-workspace.json` is still in the project | Versions 0.1–0.2 used it; 0.3+ ignores it. Delete it and re-add the repositories with `/repo add`.                                                                                                                 |
 | "owned by another user (safe.directory protection)"                  | Git refuses repositories owned by other users. Configure `safe.directory` yourself if you trust it. The plugin won't override this.                                                                                |

@@ -12,6 +12,8 @@ export declare function assertSafePathInput(input: unknown, label?: string): ass
 export declare function hasControlCharacters(value: string): boolean;
 /** Expands a leading `~` or `~/` (and `~\` on Windows) to the user's home directory. */
 export declare function expandHome(input: string, home?: string, platform?: PathPlatform): string;
+/** The inverse of `expandHome`, for display: paths in the home directory start with `~`. */
+export declare function abbreviateHome(p: string, home?: string, platform?: PathPlatform): string;
 /**
  * Resolves a user-supplied path against `base` without touching the file
  * system. The result is absolute and lexically normalized (no `.`/`..`).

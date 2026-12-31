@@ -41,6 +41,8 @@ export interface AddResult {
     readonly external: boolean;
     readonly nestedIn: string | undefined;
     readonly contains: readonly string[];
+    /** True when this workspace already had the repository; nothing was changed. */
+    readonly alreadyRegistered: boolean;
 }
 /** Derives a valid repository name from a directory name. */
 export declare function deriveRepositoryName(directory: string): string;

@@ -195,17 +195,32 @@ export class WorkspaceRegistry {
         let result;
         await this.store.update(async (snapshot) => {
             const config = snapshot.config;
-            if (config.repositories.length >= MAX_REPOSITORIES)
-                throw new WorkspaceError("CONFIG_INVALID", `At most ${MAX_REPOSITORIES} repositories can be registered.`);
             const existing = await this.resolveAll(config, { verifyGit: false });
             for (const repo of existing) {
                 if (!repo.canonicalPath)
                     continue;
                 const otherIdentity = await fileIdentity(repo.canonicalPath);
                 if (samePath(repo.canonicalPath, root) || sameIdentity(identity, otherIdentity)) {
-                    throw new WorkspaceError("DUPLICATE_REPOSITORY", `This repository is already registered as "${repo.name}" (${repo.canonicalPath}).`);
+                    const entry = config.repositories.find((candidate) => candidate.name === repo.name);
+                    const sameDetails = (requestedName === undefined || requestedName === repo.name) &&
+                        (description === undefined || description === repo.description);
+                    if (entry && sameDetails && repo.availability.status === "ok") {
+                        result = {
+                            entry,
+                            canonicalPath: repo.canonicalPath,
+                            external: repo.external,
+                            nestedIn: repo.nestedIn,
+                            contains: [],
+                            alreadyRegistered: true,
+                        };
+                        return undefined;
+                    }
+                    throw new WorkspaceError("DUPLICATE_REPOSITORY", `This project already has this repository as "${repo.name}" (${repo.canonicalPath}). ` +
+                        `To change its name or description, or to repair it, run /repo remove ${repo.name} and add it again.`);
                 }
             }
+            if (config.repositories.length >= MAX_REPOSITORIES)
+                throw new WorkspaceError("CONFIG_INVALID", `At most ${MAX_REPOSITORIES} repositories can be registered.`);
             const collision = config.repositories.find((entry) => entry.name.toLowerCase() === name.toLowerCase());
             if (collision) {
                 throw new WorkspaceError("NAME_COLLISION", `A repository named "${collision.name}" is already registered. Choose another name with --name <name>.`);
@@ -217,7 +232,14 @@ export class WorkspaceRegistry {
                 .filter((repo) => repo.canonicalPath && !samePath(repo.canonicalPath, root) && isWithin(root, repo.canonicalPath))
                 .map((repo) => repo.name);
             const entry = description ? { name, path: storedPath, description } : { name, path: storedPath };
-            result = { entry, canonicalPath: root, external: !isWithin(this.root, root), nestedIn, contains };
+            result = {
+                entry,
+                canonicalPath: root,
+                external: !isWithin(this.root, root),
+                nestedIn,
+                contains,
+                alreadyRegistered: false,
+            };
             return { ...config, repositories: [...config.repositories, entry] };
         });
         if (!result)

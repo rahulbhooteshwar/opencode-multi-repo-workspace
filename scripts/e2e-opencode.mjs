@@ -321,11 +321,18 @@ async function main() {
       const posted = api("POST", `/session/${session}/command`, { name: "repo", text })
       if (onPermission) await onPermission()
       await posted
-      const inbox = await until(`output of /repo ${text}`, async () => {
+      // One notice per line; all of them are posted before the command settles.
+      const notices = await until(`output of /repo ${text}`, async () => {
         const items = (await api("GET", `/session/${session}/inbox`)).data
-        return items.length > before ? items : undefined
+        if (items.length === before) return undefined
+        await sleep(300)
+        const settled = (await api("GET", `/session/${session}/inbox`)).data
+        return settled.length === items.length ? settled.slice(before) : undefined
       })
-      return inbox[inbox.length - 1].payload
+      return {
+        text: notices.map((notice) => notice.payload.text).join("\n"),
+        descriptions: notices.map((notice) => notice.payload.description),
+      }
     }
     // frontend: /repo add asks OpenCode for access; answer "Always allow" in OpenCode's own prompt.
     let addAsk
@@ -355,9 +362,10 @@ async function main() {
     }
     const list = await command("list")
     check(
-      /frontend\n {2}Path: .*\n {2}Branch: feature\/login\n {2}Git: clean/.test(list.text) &&
-        /backend\n {2}Path: .*\n {2}Branch: develop\n {2}Git: 1 modified, 1 untracked/.test(list.text) &&
-        /shared-library\n {2}Path: .*\n {2}Branch: main\n {2}Git: clean/.test(list.text),
+      /^workspace \(root\) +│/m.test(list.text) &&
+        /^frontend +│ feature\/login +│/m.test(list.text) &&
+        /^backend +│ develop \* +│/m.test(list.text) &&
+        /^shared-library +│ main +│/m.test(list.text),
       "/repo list shows independent branches and status",
       list.text,
     )
@@ -373,12 +381,14 @@ async function main() {
       "/repo diff shows changes without secrets",
       diff.text,
     )
-    const dup = await command("add ../backend/")
-    check(/already registered/.test(dup.text), "duplicate registration is rejected", dup.text)
+    const dup = await command("add ../backend/ --no-access")
+    check(/already in this project/.test(dup.text), "adding a repository again changes nothing", dup.text)
     check(
-      list.description.startsWith("/repo list\n") && list.description.includes("Registered repositories:"),
-      "command output is a session message whose visible notice carries the full output (no model turn)",
-      list.description,
+      list.descriptions[0].startsWith("/repo list: ") &&
+        list.descriptions.join("\n") === list.text &&
+        list.descriptions.every((line) => line.length <= 100 && !line.includes("\n")),
+      "command output is shown as short single-line notices (no model turn)",
+      list.text,
     )
     check(mock.requests.length === 0, "informational commands did not call the model")
 
@@ -398,7 +408,7 @@ async function main() {
     // The agent-loop request is the one that offers tools (title generation runs separately).
     const firstRequest = mock.requests.find((request) => Array.isArray(request.tools) && request.tools.length > 0)
     if (!firstRequest) fail("no agent request reached the model")
-    const listCopies = JSON.stringify(firstRequest.messages).split("Registered repositories:").length - 1
+    const listCopies = JSON.stringify(firstRequest.messages).split("/repo list: ").length - 1
     check(listCopies === 1, "the model receives each /repo output exactly once", `copies: ${listCopies}`)
     const systemText = JSON.stringify(firstRequest.messages.filter((message) => message.role === "system"))
     check(
@@ -512,10 +522,14 @@ async function main() {
     await api("POST", `/session/${session3}/command`, { name: "repo", text: "list" })
     const relisted = await until("/repo list after restart", async () => {
       const items = (await api("GET", `/session/${session3}/inbox`)).data
-      return items.length > before3 ? items[items.length - 1].payload.text : undefined
+      const text = items
+        .slice(before3)
+        .map((item) => item.payload.text)
+        .join("\n")
+      return /^shared-library/m.test(text) ? text : undefined
     })
     check(
-      ["frontend", "backend", "shared-library"].every((name) => relisted.includes(`\n${name}\n`)),
+      ["frontend", "backend", "shared-library"].every((name) => new RegExp(`^${name} +│`, "m").test(relisted)),
       "after restarting OpenCode, the registry (kept in OpenCode's database) still lists all repositories",
       relisted,
     )

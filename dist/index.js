@@ -11,6 +11,7 @@
  * imported for types only, so the installed package has no runtime dependencies.
  */
 import { randomUUID } from "node:crypto";
+import { toNotices } from "./notices.js";
 import { PLUGIN_ID, setupWorkspacePlugin } from "./plugin.js";
 export function createHost(ctx) {
     return {
@@ -140,16 +141,17 @@ export function createHost(ctx) {
             }
         },
         postMessage: async (message) => {
-            await ctx.session.synthetic({
-                sessionID: message.sessionID,
-                text: message.text,
-                // The terminal UI renders only a synthetic message's description, so it carries the label and the full
-                // output; `text` is what the model receives with the next prompt.
-                description: `${message.description}\n${message.text}`,
-                metadata: { source: PLUGIN_ID },
-                // Informational output: record it in the session without starting a model turn.
-                resume: false,
-            });
+            for (const notice of toNotices(message.description, message.text)) {
+                await ctx.session.synthetic({
+                    sessionID: message.sessionID,
+                    // Clients render only the description; `text` is what the model receives with the next prompt.
+                    text: notice,
+                    description: notice,
+                    metadata: { source: PLUGIN_ID },
+                    // Informational output: record it in the session without starting a model turn.
+                    resume: false,
+                });
+            }
         },
         log: (level, message) => {
             const line = `[${PLUGIN_ID}] ${message}`;

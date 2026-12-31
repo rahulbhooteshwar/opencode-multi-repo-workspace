@@ -1,3 +1,4 @@
+import { listReport } from "../reports.ts"
 import { booleanFlag, expectPositionals, parseArgs, stringFlag } from "./parser.ts"
 import type { CommandContext } from "./context.ts"
 
@@ -13,12 +14,12 @@ export async function repoAdd(context: CommandContext, tokens: readonly string[]
     ...(name !== undefined ? { name } : {}),
     ...(description !== undefined ? { description } : {}),
   })
+  const { name: registered } = result.entry
   const lines = [
-    `Registered repository "${result.entry.name}"`,
-    `  Path: ${result.canonicalPath}`,
-    `  Workspace: ${context.registry.root} (registry kept in OpenCode's plugin storage, not in the project)`,
+    result.alreadyRegistered
+      ? `Repository "${registered}" is already in this project.`
+      : `Registered repository "${registered}" in this project.`,
   ]
-  if (result.entry.description) lines.push(`  Description: ${result.entry.description}`)
   if (result.nestedIn)
     lines.push(`  Note: nested inside registered repository "${result.nestedIn}"; it stays an independent repository.`)
   if (result.contains.length > 0)
@@ -28,18 +29,14 @@ export async function repoAdd(context: CommandContext, tokens: readonly string[]
   const requestAccess = context.requestAccess
   const wantAccess = (context.requestAccessOnAdd ?? true) && !booleanFlag(args, "no-access")
   if (requestAccess && wantAccess) {
+    lines.push(await requestAccess({ name: registered, root: result.canonicalPath }, `/repo add ${registered}`))
+  } else {
     lines.push(
-      await requestAccess({ name: result.entry.name, root: result.canonicalPath }, `/repo add ${result.entry.name}`),
+      "No file access was requested; OpenCode's permission rules decide what the agent may do there.",
+      `Run /repo access ${registered} to have OpenCode ask for (and optionally remember) access now.`,
     )
-    return lines.join("\n")
   }
-  lines.push(
-    "",
-    "Registration only tells the agent about this repository. It does not grant file access:",
-    result.external
-      ? "this repository is outside the workspace, so OpenCode's external_directory and read/edit permission rules decide what the agent may do there."
-      : "OpenCode's read/edit permission rules still decide what the agent may do there.",
-    `Run /repo access ${result.entry.name} to have OpenCode ask for (and optionally remember) access now.`,
-  )
+  const { state, repositories } = await context.registry.load({ verifyGit: true })
+  lines.push("", await listReport(state, repositories, context.deps))
   return lines.join("\n")
 }

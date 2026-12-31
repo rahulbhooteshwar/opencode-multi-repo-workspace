@@ -40,12 +40,21 @@ export async function requestRepositoryAccess(host, sessionID, target, reason) {
     return results;
 }
 export function formatAccessReport(target, steps) {
-    const lines = ["", `Access for the agent (decided by OpenCode, not by this plugin):`];
+    const lines = ["", "Access for the agent (decided by OpenCode, not by this plugin):"];
+    // One line per outcome: steps resolved the same way are listed together.
+    const groups = [];
     for (const step of steps) {
-        const what = `${ACTION_LABEL[step.action]} — ${step.action} ${step.resource}`;
+        const last = groups.at(-1);
+        if (last?.step.decision === step.decision)
+            last.labels.push(ACTION_LABEL[step.action]);
+        else
+            groups.push({ step, labels: [ACTION_LABEL[step.action]] });
+    }
+    for (const { step, labels } of groups) {
+        const what = labels.join(", ");
         switch (step.decision) {
             case "rule":
-                lines.push(`  ✓ ${what}: already allowed by your OpenCode rules (no prompt needed)`);
+                lines.push(`  ✓ ${what}: already allowed by your OpenCode rules`);
                 break;
             case "always":
                 lines.push(`  ✓ ${what}: Always allow — remembered by OpenCode for this project`);
@@ -74,7 +83,7 @@ export function formatAccessReport(target, steps) {
         lines.push(`To have OpenCode remember it, run /repo access ${target.name} and choose "Always allow".`);
     }
     else if (byRule && steps.some((step) => step.action === "external_directory")) {
-        lines.push('Note: OpenCode allows external directories by default. Add an external_directory "ask" rule if you want to be asked.');
+        lines.push('Note: OpenCode allows external directories by default; add an "ask" rule to be prompted instead.');
     }
     return lines.join("\n");
 }

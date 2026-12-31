@@ -1,8 +1,17 @@
+/**
+ * Human-readable reports shared by `/repo` commands and agent tools.
+ * Every report hides sensitive file names and never includes file contents
+ * other than (non-sensitive) diff hunks the caller explicitly requested.
+ */
+import { GitError } from "./git/git-client.js";
 import { readDiff, readHeadCommit, readIsShallow, readRemotes, readStatus } from "./git/repository.js";
 import { formatSummary } from "./git/status-parser.js";
+import { NOTICE_WIDTH } from "./notices.js";
+import { abbreviateHome, samePath } from "./security/path-validator.js";
 import { redactText } from "./security/redact.js";
 import { displayText, displayValue } from "./utils/display.js";
 import { describeError } from "./utils/errors.js";
+import { formatTable } from "./utils/table.js";
 import { findInstructionFiles } from "./workspace/instructions.js";
 import { describeAvailability, isAvailable, } from "./workspace/registry.js";
 export const MAX_REPORT_CHARS = 96 * 1024;
@@ -70,31 +79,60 @@ function unavailableLines(repo) {
     }
     return lines;
 }
-export async function listReport(state, repositories, deps) {
-    const lines = [`Workspace: ${state.workspaceName}`, `Root: ${state.root}`, ""];
-    if (repositories.length === 0) {
-        lines.push("No repositories registered. Add one with /repo add <path>.");
-        return lines.join("\n");
+/** `owner/repo` for a remote URL (`git@host:owner/repo.git`, `https://host/owner/repo`), or the URL itself. */
+export function shortRemote(url) {
+    const match = /^(?:[a-z][a-z0-9+.-]*:\/\/[^/]+\/|[^/:\\]{2,}:)(.+)$/i.exec(url);
+    return (match?.[1] ?? url).replace(/^\/+|\/+$/g, "").replace(/\.git$/, "") || url;
+}
+async function gitCells(root, deps) {
+    try {
+        const [status, remotes] = await Promise.all([
+            readStatus(deps.git, root, deps.signal),
+            readRemotes(deps.git, root, deps.signal),
+        ]);
+        const remote = (remotes.find((candidate) => candidate.name === "origin") ?? remotes[0])?.fetch;
+        const changes = status.summary.clean ? "" : " *";
+        return { branch: `${branchLabel(status)}${changes}`, remote: remote ? displayValue(shortRemote(remote)) : "-" };
     }
-    lines.push("Registered repositories:", "");
-    const blocks = await mapLimit(repositories, STATUS_CONCURRENCY, async (repo) => {
-        const block = repoHeader(repo);
+    catch (error) {
+        if (error instanceof GitError && /not a git repository/i.test(error.stderr))
+            return { branch: "(not a Git repository)", remote: "-" };
+        return { branch: "(Git error, see /repo status)", remote: "-" };
+    }
+}
+/** The project root and every registered repository as a table, followed by notes for what doesn't fit a cell. */
+export async function listReport(state, repositories, deps) {
+    const isRoot = (repo) => repo.canonicalPath !== undefined && samePath(repo.canonicalPath, state.root);
+    const registeredRoot = repositories.find(isRoot);
+    const others = repositories.filter((repo) => repo !== registeredRoot);
+    const root = await gitCells(state.root, deps);
+    const rows = [
+        [`${registeredRoot?.name ?? state.workspaceName} (root)`, root.branch, abbreviateHome(state.root), root.remote],
+    ];
+    rows.push(...(await mapLimit(others, STATUS_CONCURRENCY, async (repo) => {
+        const cells = isAvailable(repo)
+            ? await gitCells(repo.canonicalPath, deps)
+            : { branch: "(unavailable)", remote: "-" };
+        return [repo.name, cells.branch, abbreviateHome(repo.canonicalPath ?? repo.absolutePath), cells.remote];
+    })));
+    const lines = [
+        `Project "${state.workspaceName}" with ${others.length} added ${others.length === 1 ? "repository" : "repositories"}`,
+        "",
+        ...formatTable(["Repository", "Branch", "Local folder", "Git remote"], rows, NOTICE_WIDTH),
+        "",
+    ];
+    if (rows.some((row) => row[1]?.endsWith(" *")))
+        lines.push("* uncommitted changes; see /repo status");
+    for (const repo of repositories) {
+        if (repo.description)
+            lines.push(`${repo.name}: ${repo.description}`);
+        if (repo.nestedIn)
+            lines.push(`${repo.name}: nested inside ${repo.nestedIn}`);
         if (!isAvailable(repo))
-            return [...block, ...unavailableLines(repo)];
-        try {
-            const status = await readStatus(deps.git, repo.canonicalPath, deps.signal);
-            block.push(`  Branch: ${branchLabel(status)}`);
-            block.push(`  Git: ${formatSummary(status.summary)}${status.truncated ? " (partial: too many changes)" : ""}`);
-        }
-        catch (error) {
-            block.push(`  Git: error — ${redactText(describeError(error))}`);
-        }
-        if (repo.external)
-            block.push("  Location: outside the workspace root (OpenCode external-directory rules apply)");
-        return block;
-    });
-    for (const block of blocks)
-        lines.push(...block, "");
+            lines.push(`${repo.name}:`, ...unavailableLines(repo));
+    }
+    if (repositories.length === 0)
+        lines.push("No repositories registered. Add one with /repo add <path>.");
     return clamp(lines.join("\n").trimEnd());
 }
 function formatEntry(entry) {

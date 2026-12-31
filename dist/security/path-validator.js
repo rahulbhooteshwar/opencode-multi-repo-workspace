@@ -54,6 +54,13 @@ export function expandHome(input, home = os.homedir(), platform = hostPlatform()
         return platform.path.join(home, input.slice(2));
     return input;
 }
+/** The inverse of `expandHome`, for display: paths in the home directory start with `~`. */
+export function abbreviateHome(p, home = os.homedir(), platform = hostPlatform()) {
+    if (home.length === 0 || !isWithin(home, p, platform))
+        return p;
+    const relative = platform.path.relative(home, p);
+    return relative === "" ? "~" : `~${platform.path.sep}${relative}`;
+}
 /**
  * Resolves a user-supplied path against `base` without touching the file
  * system. The result is absolute and lexically normalized (no `.`/`..`).

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0
+
+- `/repo` output is readable in the OpenCode desktop and web apps, which show only one line per notice: every line is now
+  its own notice, and long lines are wrapped.
+- `/repo list` shows a table with the project root, each repository's branch, local folder and Git remote. `/repo add`
+  shows the same table afterwards.
+- Adding a repository the project already has is no longer an error; nothing is changed and access is requested again.
+  The same repository can be added to several OpenCode projects (as before, now covered by tests).
+
 ## 0.3.0
 
 **Breaking:** the registry no longer lives in the project.

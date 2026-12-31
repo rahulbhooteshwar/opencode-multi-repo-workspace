@@ -47,13 +47,13 @@ describe("workspace lifecycle", () => {
       git(path.join(env.base, "backend"), "add", "b.go")
 
       const list = (await env.host.run("list")).text
-      assert.match(list, /^Workspace: my-workspace/m)
-      assert.match(list, /frontend\n {2}Path: .*frontend\n {2}Branch: feature\/login\n {2}Git: clean/)
-      assert.match(
-        list,
-        /backend\n {2}Path: .*backend\n {2}Branch: develop\n {2}Git: 1 staged, 1 modified, 1 untracked/,
-      )
-      assert.match(list, /shared-library\n {2}Path: .*shared-library\n {2}Branch: main\n {2}Git: clean/)
+      assert.match(list, /^Project "my-workspace" with 3 added repositories/)
+      assert.match(list, /^Repository +│ Branch +│ Local folder/m)
+      assert.match(list, /^my-workspace \(root\) +│ \(not a Git repository\) +│ .*my-workspace/m)
+      assert.match(list, /^frontend +│ feature\/login +│ .*frontend/m)
+      assert.match(list, /^backend +│ develop \* +│ .*backend/m)
+      assert.match(list, /^shared-library +│ main +│ .*shared-library/m)
+      assert.match(list, /^\* uncommitted changes/m)
 
       const status = (await env.host.run("status backend")).text
       assert.match(status, /Staged \(1\):\n {4}A {2}b\.go/)
@@ -124,13 +124,11 @@ describe("workspace lifecycle", () => {
       renameSync(path.join(env.base, "frontend"), path.join(env.base, "frontend-moved"))
       rmSync(path.join(env.base, "shared-library", ".git"), { recursive: true, force: true })
       const list = (await env.host.run("list")).text
-      assert.match(
-        list,
-        /frontend\n {2}Path: .*\n {2}Status: missing \(moved or deleted\?\)\n {2}Configured path: .*\/frontend\n/,
-      )
+      assert.match(list, /^frontend:\n {2}Status: missing \(moved or deleted\?\)\n {2}Configured path: .*\/frontend\n/m)
       assert.match(list, /Fix: \/repo remove frontend, then \/repo add <new location> --name frontend/)
       assert.match(list, /shared-library[\s\S]*Status: no longer a Git repository/)
-      assert.match(list, /backend\n {2}Path: .*\n {2}Branch: develop/)
+      assert.match(list, /^frontend +│ \(unavailable\)/m)
+      assert.match(list, /^backend +│ develop +│/m)
       const toolOutput = await env.host.callTool("repo_status", { name: "frontend" })
       assert.match(toolOutput, /missing/)
       const [context] = await env.host.systemContext()
@@ -149,6 +147,65 @@ describe("workspace lifecycle", () => {
       createRepo(env.base) // the parent directory becomes a repository
       const list = (await env.host.run("list")).text
       assert.match(list, /no longer a repository root/)
+    } finally {
+      env.cleanup()
+    }
+  })
+
+  it("adds the same repository to several projects, including one that is a project itself", async () => {
+    const env = await workspace()
+    try {
+      // "frontend" is open as its own OpenCode project; all projects share one plugin storage.
+      const frontend = path.join(env.base, "frontend")
+      const other = new FakeHost(frontend, {}, frontend)
+      Object.defineProperty(other, "storage", { value: env.host.storage })
+      await setupWorkspacePlugin(other)
+      assert.match((await other.run("add ../backend")).text, /Registered repository "backend"/)
+      assert.match((await env.host.run("add ../frontend")).text, /Registered repository "frontend"/)
+      assert.match((await env.host.run("add ../backend")).text, /Registered repository "backend"/)
+
+      const list = (await other.run("list")).text
+      assert.match(list, /^frontend \(root\) +│ feature\/login/m)
+      assert.match(list, /^backend +│ develop/m)
+      await env.host.run("remove backend")
+      assert.match((await other.run("list")).text, /^backend +│ develop/m)
+    } finally {
+      env.cleanup()
+    }
+  })
+
+  it("treats adding a repository again as success and changes nothing", async () => {
+    const env = await workspace()
+    try {
+      await env.host.run("add ../frontend --name web")
+      const again = await env.host.run("add ../frontend")
+      assert.equal(again.description, "/repo add")
+      assert.match(again.text, /Repository "web" is already in this project/)
+      assert.match(again.text, /^web +│ feature\/login/m)
+      const renamed = await env.host.run("add ../frontend --name ui")
+      assert.equal(renamed.description, "/repo add (error)")
+      assert.match(renamed.text, /already has this repository as "web".*\/repo remove web/)
+      const { config } = await new WorkspaceStore(env.root, env.host.storage).read()
+      assert.deepEqual(
+        config.repositories.map((entry) => entry.name),
+        ["web"],
+      )
+    } finally {
+      env.cleanup()
+    }
+  })
+
+  it("shows the project root once when it is registered too", async () => {
+    const env = await workspace()
+    try {
+      const frontend = path.join(env.base, "frontend")
+      git(frontend, "remote", "add", "origin", "https://user:secret@github.com/acme/web.git")
+      const host = new FakeHost(frontend, {}, frontend)
+      await setupWorkspacePlugin(host)
+      await host.run("add .")
+      const list = (await host.run("list")).text
+      assert.equal(list.match(/feature\/login/g)?.length, 1)
+      assert.ok(!list.includes("secret"))
     } finally {
       env.cleanup()
     }

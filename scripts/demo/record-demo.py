@@ -174,7 +174,7 @@ def main(out):
         rec.type("/repo list")
         rec.idle(0.3)
         rec.enter()
-        rec.until("Registered repositories:")
+        rec.until("Local folder")
         rec.idle(4.0)
         rec.type("Add an optional displayName to user profiles across the workspace")
         rec.idle(0.4)
