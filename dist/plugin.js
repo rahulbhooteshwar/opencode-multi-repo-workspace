@@ -96,7 +96,34 @@ export async function setupWorkspacePlugin(host) {
         ...(signal ? { signal } : {}),
     });
     const registrations = [];
+    const lifetime = new AbortController();
+    const showCard = async (sessionID, card) => {
+        if (!host.showCard)
+            return false;
+        let shown;
+        try {
+            shown = await host.showCard(sessionID, card, lifetime.signal);
+        }
+        catch (error) {
+            host.log("warn", `could not show a card, using text instead: ${describeError(error)}`);
+            return false;
+        }
+        // The command ends here; the user may answer much later, or never.
+        void (async () => {
+            try {
+                const value = await shown.answer;
+                const result = value === undefined ? undefined : await card.onSelect(value);
+                if (result)
+                    await host.postMessage({ sessionID, text: result.text, description: result.label });
+            }
+            catch (error) {
+                host.log("warn", `could not handle a card's answer: ${describeError(error)}`);
+            }
+        })();
+        return true;
+    };
     const dispose = async () => {
+        lifetime.abort();
         for (const registration of registrations.splice(0).reverse()) {
             try {
                 await registration.dispose();
@@ -115,9 +142,14 @@ export async function setupWorkspacePlugin(host) {
                     registry,
                     deps: reportDeps(),
                     requestAccessOnAdd: options.requestAccessOnAdd,
+                    cardsAvailable: host.showCard !== undefined,
+                    showCard: (card) => showCard(sessionID, card),
                     requestAccess: async (target, reason) => formatAccessReport(target, await requestRepositoryAccess(host, sessionID, target, reason)),
                 }, text);
                 cache.invalidate();
+                // Empty when the command showed a card instead.
+                if (outcome.text.length === 0)
+                    return;
                 await host.postMessage({
                     sessionID,
                     text: outcome.text,

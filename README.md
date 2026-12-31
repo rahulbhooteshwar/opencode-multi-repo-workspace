@@ -250,7 +250,7 @@ Unknown options or invalid values stop the plugin from loading, so a typo can't 
 `/repo` is a server-side command, so it is available wherever OpenCode lists server commands (verified in the
 OpenCode 2.4.3 terminal UI and through its server API). The output appears in the session as a notice headed
 `/repo <subcommand>`. The desktop and web apps show a notice as one line and cut off the rest, so each output line is its
-own notice; from the 40th line on, the rest goes into one last notice that only the terminal UI shows in full. Output
+own notice (`/repo list` uses a card instead, see below); from the 40th line on, the rest goes into one last notice that only the terminal UI shows in full. Output
 does **not** start a model turn, but it becomes part of the conversation, so the agent sees it
 with your next prompt.
 
@@ -265,6 +265,10 @@ with your next prompt.
 | `/repo info <name>`                                                     | Path, branch, upstream, HEAD commit, remotes (credentials redacted), stash count, instruction files.                                                    |
 | `/repo reset --yes`                                                     | Forget every registered repository for this workspace (repositories and saved approvals are untouched).                                                 |
 | `/repo help`                                                            | Command help.                                                                                                                                           |
+
+On OpenCode 2.5 and later, `/repo list` opens a card in place of the prompt box: one entry per repository with branch,
+folder, Git remote and description. Pick an entry to post that repository's status, or close the card. Nothing is sent to
+the model unless you pick one. Older versions get the text table shown at the top.
 
 `/repo add` validation, in order:
 
@@ -509,6 +513,7 @@ OpenCode v2 APIs used (all public, from `@opencode/plugin`):
 - `ctx.command.transform` registers `/repo`.
 - `ctx.session.synthetic({ resume: false })` posts command output without starting a model turn. This is the same
   pattern OpenCode's built-in fork notice uses.
+- `ctx.session.form.create` (OpenCode 2.5+, optional) shows the `/repo list` card.
 - `ctx.tool.transform` registers the `workspace_*` tools.
 - `ctx.session.hook("context")` adds the workspace summary to agent requests.
 - `ctx.permission.assert` gates repository reads.

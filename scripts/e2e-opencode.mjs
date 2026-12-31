@@ -360,15 +360,50 @@ async function main() {
       const out = await command(`add ../${name} --no-access`)
       check(out.text.includes(`Registered repository "${name}"`), `/repo add ../${name} --no-access`, out.text)
     }
-    const list = await command("list")
-    check(
-      /^workspace \(root\) +│/m.test(list.text) &&
-        /^frontend +│ feature\/login +│/m.test(list.text) &&
-        /^backend +│ develop \* +│/m.test(list.text) &&
-        /^shared-library +│ main +│/m.test(list.text),
-      "/repo list shows independent branches and status",
-      list.text,
-    )
+    // OpenCode 2.5+ has session forms: `/repo list` is a card there, and a text table on older versions.
+    const pendingCard = async (id) => {
+      const response = await api("GET", `/session/${id}/form`)
+      return (response?.data ?? []).find((form) => form.metadata?.source === "multi-repo-workspace")
+    }
+    const hasForms = !/\bv?2\.[0-4]\./.test(version)
+    if (hasForms) await api("POST", `/session/${session}/command`, { name: "repo", text: "list" })
+    const card = hasForms ? await until("the /repo list card", () => pendingCard(session)) : undefined
+    if (card) {
+      const options = card.fields[0].options
+      check(
+        options[0].label === "workspace (project root)" &&
+          options.some((option) => option.label === "frontend" && option.description.startsWith("feature/login · ")) &&
+          options.some(
+            (option) => option.label === "backend" && option.description.startsWith("develop, uncommitted changes · "),
+          ),
+        "/repo list shows a card with branches and folders",
+        JSON.stringify(card),
+      )
+      const before = (await api("GET", `/session/${session}/inbox`)).data.length
+      await api("POST", `/session/${session}/form/${card.id}/reply`, {
+        answer: { choice: options.find((option) => option.label === "backend").value },
+      })
+      const picked = await until("the picked repository's status", async () => {
+        const text = (await api("GET", `/session/${session}/inbox`)).data
+          .slice(before)
+          .map((item) => item.payload.text)
+          .join("\n")
+        return /M README\.md/.test(text) ? text : undefined
+      })
+      check(picked.startsWith("/repo status: backend"), "picking a repository posts its status", picked)
+    }
+    // The text table: directly on older versions, otherwise the agent-facing commands below cover the output.
+    const list = card ? undefined : await command("list")
+    if (list) {
+      check(
+        /^workspace \(root\) +│/m.test(list.text) &&
+          /^frontend +│ feature\/login +│/m.test(list.text) &&
+          /^backend +│ develop \* +│/m.test(list.text) &&
+          /^shared-library +│ main +│/m.test(list.text),
+        "/repo list shows independent branches and status",
+        list.text,
+      )
+    }
     const status = await command("status backend")
     check(
       /M README\.md/.test(status.text) && !status.text.includes(".env"),
@@ -384,11 +419,11 @@ async function main() {
     const dup = await command("add ../backend/ --no-access")
     check(/already in this project/.test(dup.text), "adding a repository again changes nothing", dup.text)
     check(
-      list.descriptions[0].startsWith("/repo list: ") &&
-        list.descriptions.join("\n") === list.text &&
-        list.descriptions.every((line) => line.length <= 100 && !line.includes("\n")),
+      status.descriptions[0].startsWith("/repo status: ") &&
+        status.descriptions.join("\n") === status.text &&
+        status.descriptions.every((line) => line.length <= 100 && !line.includes("\n")),
       "command output is shown as short single-line notices (no model turn)",
-      list.text,
+      status.text,
     )
     check(mock.requests.length === 0, "informational commands did not call the model")
 
@@ -408,8 +443,8 @@ async function main() {
     // The agent-loop request is the one that offers tools (title generation runs separately).
     const firstRequest = mock.requests.find((request) => Array.isArray(request.tools) && request.tools.length > 0)
     if (!firstRequest) fail("no agent request reached the model")
-    const listCopies = JSON.stringify(firstRequest.messages).split("/repo list: ").length - 1
-    check(listCopies === 1, "the model receives each /repo output exactly once", `copies: ${listCopies}`)
+    const diffCopies = JSON.stringify(firstRequest.messages).split("/repo diff: ").length - 1
+    check(diffCopies === 1, "the model receives each /repo output exactly once", `copies: ${diffCopies}`)
     const systemText = JSON.stringify(firstRequest.messages.filter((message) => message.role === "system"))
     check(
       systemText.includes("<multi-repo-workspace>") && systemText.includes("- backend:"),
@@ -519,17 +554,17 @@ async function main() {
     )
     const session3 = (await api("POST", "/session", {})).data.id
     const before3 = (await api("GET", `/session/${session3}/inbox`)).data.length
-    await api("POST", `/session/${session3}/command`, { name: "repo", text: "list" })
-    const relisted = await until("/repo list after restart", async () => {
+    await api("POST", `/session/${session3}/command`, { name: "repo", text: "status" })
+    const relisted = await until("/repo status after restart", async () => {
       const items = (await api("GET", `/session/${session3}/inbox`)).data
       const text = items
         .slice(before3)
         .map((item) => item.payload.text)
         .join("\n")
-      return /^shared-library/m.test(text) ? text : undefined
+      return /^shared-library/m.test(text) && /Branch: main/.test(text) ? text : undefined
     })
     check(
-      ["frontend", "backend", "shared-library"].every((name) => new RegExp(`^${name} +│`, "m").test(relisted)),
+      ["frontend", "backend", "shared-library"].every((name) => new RegExp(`(^|: )${name}$`, "m").test(relisted)),
       "after restarting OpenCode, the registry (kept in OpenCode's database) still lists all repositories",
       relisted,
     )

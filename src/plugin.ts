@@ -16,7 +16,7 @@ import path from "node:path"
 
 import { runRepoCommand } from "./commands/index.ts"
 import { GitClient } from "./git/git-client.ts"
-import type { HostLocation, PluginHost, Registration } from "./host.ts"
+import type { HostLocation, PluginHost, Registration, SelectionCard } from "./host.ts"
 import { parseOptions } from "./options.ts"
 import { formatAccessReport, requestRepositoryAccess } from "./permissions/access.ts"
 import { createSensitiveGuard } from "./permissions/sensitive-guard.ts"
@@ -108,7 +108,30 @@ export async function setupWorkspacePlugin(host: PluginHost): Promise<() => Prom
   })
 
   const registrations: Registration[] = []
+  const lifetime = new AbortController()
+  const showCard = async (sessionID: string, card: SelectionCard): Promise<boolean> => {
+    if (!host.showCard) return false
+    let shown: { readonly answer: Promise<string | undefined> }
+    try {
+      shown = await host.showCard(sessionID, card, lifetime.signal)
+    } catch (error) {
+      host.log("warn", `could not show a card, using text instead: ${describeError(error)}`)
+      return false
+    }
+    // The command ends here; the user may answer much later, or never.
+    void (async () => {
+      try {
+        const value = await shown.answer
+        const result = value === undefined ? undefined : await card.onSelect(value)
+        if (result) await host.postMessage({ sessionID, text: result.text, description: result.label })
+      } catch (error) {
+        host.log("warn", `could not handle a card's answer: ${describeError(error)}`)
+      }
+    })()
+    return true
+  }
   const dispose = async () => {
+    lifetime.abort()
     for (const registration of registrations.splice(0).reverse()) {
       try {
         await registration.dispose()
@@ -129,12 +152,16 @@ export async function setupWorkspacePlugin(host: PluginHost): Promise<() => Prom
               registry,
               deps: reportDeps(),
               requestAccessOnAdd: options.requestAccessOnAdd,
+              cardsAvailable: host.showCard !== undefined,
+              showCard: (card) => showCard(sessionID, card),
               requestAccess: async (target, reason) =>
                 formatAccessReport(target, await requestRepositoryAccess(host, sessionID, target, reason)),
             },
             text,
           )
           cache.invalidate()
+          // Empty when the command showed a card instead.
+          if (outcome.text.length === 0) return
           await host.postMessage({
             sessionID,
             text: outcome.text,

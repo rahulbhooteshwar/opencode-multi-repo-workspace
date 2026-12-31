@@ -13,8 +13,47 @@
 import { randomUUID } from "node:crypto";
 import { toNotices } from "./notices.js";
 import { PLUGIN_ID, setupWorkspacePlugin } from "./plugin.js";
+const CARD_FIELD = "choice";
+function createCards(ctx) {
+    const form = ctx.session.form;
+    if (typeof form?.create !== "function")
+        return {};
+    return {
+        showCard: async (sessionID, card, signal) => {
+            const { id: formID } = await form.create({
+                sessionID,
+                title: card.title,
+                metadata: { source: PLUGIN_ID },
+                fields: [
+                    {
+                        key: CARD_FIELD,
+                        type: "string",
+                        title: card.title,
+                        description: card.hint,
+                        required: false,
+                        custom: false,
+                        options: card.options.map((option) => ({ ...option })),
+                    },
+                ],
+            });
+            const wait = async () => {
+                const events = ctx.event.subscribe({ types: ["form.replied", "form.cancelled"], signal });
+                for await (const event of events) {
+                    if (event.data.id !== formID)
+                        continue;
+                    const value = event.type === "form.replied" ? event.data.answer[CARD_FIELD] : undefined;
+                    return typeof value === "string" ? value : undefined;
+                }
+                return undefined;
+            };
+            // Aborted when the plugin is unloaded: treat it like a closed card.
+            return { answer: wait().catch((error) => (signal.aborted ? undefined : Promise.reject(error))) };
+        },
+    };
+}
 export function createHost(ctx) {
     return {
+        ...createCards(ctx),
         location: {
             directory: ctx.location.directory,
             projectDirectory: ctx.location.project.directory,

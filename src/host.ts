@@ -104,6 +104,16 @@ export interface SyntheticMessage {
   readonly description: string
 }
 
+/** A list the user can read, pick an entry from, or close. */
+export interface SelectionCard {
+  readonly title: string
+  /** Shown as the card's heading. */
+  readonly hint: string
+  readonly options: readonly { readonly value: string; readonly label: string; readonly description: string }[]
+  /** Runs when the user picks an entry; the result is posted to the session. */
+  readonly onSelect: (value: string) => Promise<{ readonly label: string; readonly text: string } | undefined>
+}
+
 export interface PluginHost {
   readonly location: HostLocation
   readonly options: Readonly<Record<string, unknown>>
@@ -125,5 +135,15 @@ export interface PluginHost {
   requestPermission(input: PermissionAssertion): Promise<PermissionOutcome>
   /** Posts command output into the session without starting a model turn. */
   postMessage(message: SyntheticMessage): Promise<void>
+  /**
+   * Shows a card in place of the prompt box until the user picks an entry or closes it. Absent when this OpenCode
+   * version has no session forms. `create` resolves once the card is shown, `answer` with the picked value, or
+   * undefined when it was closed or `signal` aborted.
+   */
+  readonly showCard?: (
+    sessionID: string,
+    card: SelectionCard,
+    signal: AbortSignal,
+  ) => Promise<{ readonly answer: Promise<string | undefined> }>
   log(level: "info" | "warn" | "error", message: string): void
 }

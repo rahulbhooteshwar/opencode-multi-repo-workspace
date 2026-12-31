@@ -14,6 +14,7 @@ import type {
   PermissionEvaluationEvent,
   PluginHost,
   Registration,
+  SelectionCard,
   SyntheticMessage,
   SystemContextEvent,
   ToolCallContext,
@@ -104,10 +105,21 @@ export class FakeHost implements PluginHost {
   /** Simulated OpenCode answer for `requestPermission` (default: allowed by rules, no prompt). */
   answer: (input: PermissionAssertion) => PermissionOutcome = () => ({ granted: true, decision: "rule" })
   disposed = 0
+  /** Set by `enableCards` to simulate an OpenCode version with session forms. */
+  showCard?: NonNullable<PluginHost["showCard"]>
+  readonly cards: SelectionCard[] = []
 
   constructor(directory: string, options: Record<string, unknown> = {}, projectDirectory?: string) {
     this.location = { directory, projectDirectory }
     this.options = options
+  }
+
+  /** `answer` is what the user picks (undefined: closes the card). */
+  enableCards(answer: (card: SelectionCard) => string | undefined): void {
+    this.showCard = (_sessionID, card) => {
+      this.cards.push(card)
+      return Promise.resolve({ answer: Promise.resolve(answer(card)) })
+    }
   }
 
   #registration(): Registration {

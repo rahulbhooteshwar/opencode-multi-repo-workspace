@@ -4,8 +4,8 @@
 
 - `/repo` output is readable in the OpenCode desktop and web apps, which show only one line per notice: every line is now
   its own notice, and long lines are wrapped.
-- `/repo list` shows a table with the project root, each repository's branch, local folder and Git remote. `/repo add`
-  shows the same table afterwards.
+- `/repo list` opens a card on OpenCode 2.5+: the project root and every repository with branch, local folder and Git
+  remote. Pick one to see its status. Older versions show the same information as a text table, also after `/repo add`.
 - Adding a repository the project already has is no longer an error; nothing is changed and access is requested again.
   The same repository can be added to several OpenCode projects (as before, now covered by tests).
 

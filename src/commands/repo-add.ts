@@ -36,6 +36,10 @@ export async function repoAdd(context: CommandContext, tokens: readonly string[]
       `Run /repo access ${registered} to have OpenCode ask for (and optionally remember) access now.`,
     )
   }
+  if (context.cardsAvailable) {
+    lines.push("Run /repo list to see all repositories in this project.")
+    return lines.join("\n")
+  }
   const { state, repositories } = await context.registry.load({ verifyGit: true })
   lines.push("", await listReport(state, repositories, context.deps))
   return lines.join("\n")

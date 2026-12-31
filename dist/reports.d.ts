@@ -17,7 +17,21 @@ export interface ReportDeps {
 export declare function clamp(text: string, max?: number): string;
 /** `owner/repo` for a remote URL (`git@host:owner/repo.git`, `https://host/owner/repo`), or the URL itself. */
 export declare function shortRemote(url: string): string;
-/** The project root and every registered repository as a table, followed by notes for what doesn't fit a cell. */
+/** One line of the repository overview. */
+export interface OverviewRow {
+    /** The registered repository; absent for a project root that isn't registered itself. */
+    readonly repo: ResolvedRepository | undefined;
+    readonly name: string;
+    readonly isRoot: boolean;
+    readonly branch: string;
+    readonly changed: boolean;
+    readonly folder: string;
+    readonly remote?: string;
+}
+/** The project root first, then every added repository. */
+export declare function readOverview(state: WorkspaceState, repositories: readonly ResolvedRepository[], deps: ReportDeps): Promise<OverviewRow[]>;
+export declare function overviewTitle(state: WorkspaceState, rows: readonly OverviewRow[]): string;
+/** The overview as a text table, followed by notes for what doesn't fit a cell. */
 export declare function listReport(state: WorkspaceState, repositories: readonly ResolvedRepository[], deps: ReportDeps): Promise<string>;
 export declare function statusReport(repo: ResolvedRepository, deps: ReportDeps): Promise<string>;
 export interface DiffReportOptions {

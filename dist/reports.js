@@ -90,38 +90,61 @@ async function gitCells(root, deps) {
             readStatus(deps.git, root, deps.signal),
             readRemotes(deps.git, root, deps.signal),
         ]);
-        const remote = (remotes.find((candidate) => candidate.name === "origin") ?? remotes[0])?.fetch;
-        const changes = status.summary.clean ? "" : " *";
-        return { branch: `${branchLabel(status)}${changes}`, remote: remote ? displayValue(shortRemote(remote)) : "-" };
+        const url = (remotes.find((candidate) => candidate.name === "origin") ?? remotes[0])?.fetch;
+        return {
+            branch: branchLabel(status),
+            changed: !status.summary.clean,
+            ...(url ? { remote: displayValue(shortRemote(url)) } : {}),
+        };
     }
     catch (error) {
         if (error instanceof GitError && /not a git repository/i.test(error.stderr))
-            return { branch: "(not a Git repository)", remote: "-" };
-        return { branch: "(Git error, see /repo status)", remote: "-" };
+            return { branch: "(not a Git repository)", changed: false };
+        return { branch: "(Git error, see /repo status)", changed: false };
     }
 }
-/** The project root and every registered repository as a table, followed by notes for what doesn't fit a cell. */
-export async function listReport(state, repositories, deps) {
-    const isRoot = (repo) => repo.canonicalPath !== undefined && samePath(repo.canonicalPath, state.root);
-    const registeredRoot = repositories.find(isRoot);
+/** The project root first, then every added repository. */
+export async function readOverview(state, repositories, deps) {
+    const registeredRoot = repositories.find((repo) => repo.canonicalPath !== undefined && samePath(repo.canonicalPath, state.root));
+    const rootRow = {
+        repo: registeredRoot,
+        name: registeredRoot?.name ?? state.workspaceName,
+        isRoot: true,
+        folder: abbreviateHome(state.root),
+        ...(await gitCells(state.root, deps)),
+    };
     const others = repositories.filter((repo) => repo !== registeredRoot);
-    const root = await gitCells(state.root, deps);
-    const rows = [
-        [`${registeredRoot?.name ?? state.workspaceName} (root)`, root.branch, abbreviateHome(state.root), root.remote],
-    ];
-    rows.push(...(await mapLimit(others, STATUS_CONCURRENCY, async (repo) => {
-        const cells = isAvailable(repo)
+    const rows = await mapLimit(others, STATUS_CONCURRENCY, async (repo) => ({
+        repo,
+        name: repo.name,
+        isRoot: false,
+        folder: abbreviateHome(repo.canonicalPath ?? repo.absolutePath),
+        ...(isAvailable(repo)
             ? await gitCells(repo.canonicalPath, deps)
-            : { branch: "(unavailable)", remote: "-" };
-        return [repo.name, cells.branch, abbreviateHome(repo.canonicalPath ?? repo.absolutePath), cells.remote];
-    })));
+            : { branch: `(${describeAvailability(repo.availability)})`, changed: false }),
+    }));
+    return [rootRow, ...rows];
+}
+export function overviewTitle(state, rows) {
+    const added = rows.length - 1;
+    return `Project "${state.workspaceName}" with ${added} added ${added === 1 ? "repository" : "repositories"}`;
+}
+/** The overview as a text table, followed by notes for what doesn't fit a cell. */
+export async function listReport(state, repositories, deps) {
+    const rows = await readOverview(state, repositories, deps);
+    const cells = rows.map((row) => [
+        row.isRoot ? `${row.name} (root)` : row.name,
+        row.repo && !isAvailable(row.repo) ? "(unavailable)" : `${row.branch}${row.changed ? " *" : ""}`,
+        row.folder,
+        row.remote ?? "-",
+    ]);
     const lines = [
-        `Project "${state.workspaceName}" with ${others.length} added ${others.length === 1 ? "repository" : "repositories"}`,
+        overviewTitle(state, rows),
         "",
-        ...formatTable(["Repository", "Branch", "Local folder", "Git remote"], rows, NOTICE_WIDTH),
+        ...formatTable(["Repository", "Branch", "Local folder", "Git remote"], cells, NOTICE_WIDTH),
         "",
     ];
-    if (rows.some((row) => row[1]?.endsWith(" *")))
+    if (rows.some((row) => row.changed))
         lines.push("* uncommitted changes; see /repo status");
     for (const repo of repositories) {
         if (repo.description)

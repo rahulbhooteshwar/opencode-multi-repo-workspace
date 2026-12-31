@@ -109,53 +109,94 @@ export function shortRemote(url: string): string {
   return (match?.[1] ?? url).replace(/^\/+|\/+$/g, "").replace(/\.git$/, "") || url
 }
 
-async function gitCells(root: string, deps: ReportDeps): Promise<{ branch: string; remote: string }> {
+async function gitCells(
+  root: string,
+  deps: ReportDeps,
+): Promise<{ branch: string; changed: boolean; remote?: string }> {
   try {
     const [status, remotes] = await Promise.all([
       readStatus(deps.git, root, deps.signal),
       readRemotes(deps.git, root, deps.signal),
     ])
-    const remote = (remotes.find((candidate) => candidate.name === "origin") ?? remotes[0])?.fetch
-    const changes = status.summary.clean ? "" : " *"
-    return { branch: `${branchLabel(status)}${changes}`, remote: remote ? displayValue(shortRemote(remote)) : "-" }
+    const url = (remotes.find((candidate) => candidate.name === "origin") ?? remotes[0])?.fetch
+    return {
+      branch: branchLabel(status),
+      changed: !status.summary.clean,
+      ...(url ? { remote: displayValue(shortRemote(url)) } : {}),
+    }
   } catch (error) {
     if (error instanceof GitError && /not a git repository/i.test(error.stderr))
-      return { branch: "(not a Git repository)", remote: "-" }
-    return { branch: "(Git error, see /repo status)", remote: "-" }
+      return { branch: "(not a Git repository)", changed: false }
+    return { branch: "(Git error, see /repo status)", changed: false }
   }
 }
 
-/** The project root and every registered repository as a table, followed by notes for what doesn't fit a cell. */
+/** One line of the repository overview. */
+export interface OverviewRow {
+  /** The registered repository; absent for a project root that isn't registered itself. */
+  readonly repo: ResolvedRepository | undefined
+  readonly name: string
+  readonly isRoot: boolean
+  readonly branch: string
+  readonly changed: boolean
+  readonly folder: string
+  readonly remote?: string
+}
+
+/** The project root first, then every added repository. */
+export async function readOverview(
+  state: WorkspaceState,
+  repositories: readonly ResolvedRepository[],
+  deps: ReportDeps,
+): Promise<OverviewRow[]> {
+  const registeredRoot = repositories.find(
+    (repo) => repo.canonicalPath !== undefined && samePath(repo.canonicalPath, state.root),
+  )
+  const rootRow: OverviewRow = {
+    repo: registeredRoot,
+    name: registeredRoot?.name ?? state.workspaceName,
+    isRoot: true,
+    folder: abbreviateHome(state.root),
+    ...(await gitCells(state.root, deps)),
+  }
+  const others = repositories.filter((repo) => repo !== registeredRoot)
+  const rows = await mapLimit(others, STATUS_CONCURRENCY, async (repo): Promise<OverviewRow> => ({
+    repo,
+    name: repo.name,
+    isRoot: false,
+    folder: abbreviateHome(repo.canonicalPath ?? repo.absolutePath),
+    ...(isAvailable(repo)
+      ? await gitCells(repo.canonicalPath, deps)
+      : { branch: `(${describeAvailability(repo.availability)})`, changed: false }),
+  }))
+  return [rootRow, ...rows]
+}
+
+export function overviewTitle(state: WorkspaceState, rows: readonly OverviewRow[]): string {
+  const added = rows.length - 1
+  return `Project "${state.workspaceName}" with ${added} added ${added === 1 ? "repository" : "repositories"}`
+}
+
+/** The overview as a text table, followed by notes for what doesn't fit a cell. */
 export async function listReport(
   state: WorkspaceState,
   repositories: readonly ResolvedRepository[],
   deps: ReportDeps,
 ): Promise<string> {
-  const isRoot = (repo: ResolvedRepository) =>
-    repo.canonicalPath !== undefined && samePath(repo.canonicalPath, state.root)
-  const registeredRoot = repositories.find(isRoot)
-  const others = repositories.filter((repo) => repo !== registeredRoot)
-
-  const root = await gitCells(state.root, deps)
-  const rows: string[][] = [
-    [`${registeredRoot?.name ?? state.workspaceName} (root)`, root.branch, abbreviateHome(state.root), root.remote],
-  ]
-  rows.push(
-    ...(await mapLimit(others, STATUS_CONCURRENCY, async (repo) => {
-      const cells = isAvailable(repo)
-        ? await gitCells(repo.canonicalPath, deps)
-        : { branch: "(unavailable)", remote: "-" }
-      return [repo.name, cells.branch, abbreviateHome(repo.canonicalPath ?? repo.absolutePath), cells.remote]
-    })),
-  )
-
+  const rows = await readOverview(state, repositories, deps)
+  const cells = rows.map((row) => [
+    row.isRoot ? `${row.name} (root)` : row.name,
+    row.repo && !isAvailable(row.repo) ? "(unavailable)" : `${row.branch}${row.changed ? " *" : ""}`,
+    row.folder,
+    row.remote ?? "-",
+  ])
   const lines = [
-    `Project "${state.workspaceName}" with ${others.length} added ${others.length === 1 ? "repository" : "repositories"}`,
+    overviewTitle(state, rows),
     "",
-    ...formatTable(["Repository", "Branch", "Local folder", "Git remote"], rows, NOTICE_WIDTH),
+    ...formatTable(["Repository", "Branch", "Local folder", "Git remote"], cells, NOTICE_WIDTH),
     "",
   ]
-  if (rows.some((row) => row[1]?.endsWith(" *"))) lines.push("* uncommitted changes; see /repo status")
+  if (rows.some((row) => row.changed)) lines.push("* uncommitted changes; see /repo status")
   for (const repo of repositories) {
     if (repo.description) lines.push(`${repo.name}: ${repo.description}`)
     if (repo.nestedIn) lines.push(`${repo.name}: nested inside ${repo.nestedIn}`)

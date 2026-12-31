@@ -20,8 +20,67 @@ import { PLUGIN_ID, setupWorkspacePlugin } from "./plugin.ts"
 
 type Context = Plugin.Context
 
+/** Session forms, added to the plugin API after the 2.4.3 types this plugin builds against. */
+interface SessionForms {
+  create(input: {
+    sessionID: string
+    title: string
+    metadata: Record<string, string>
+    fields: readonly [
+      {
+        key: string
+        type: "string"
+        title: string
+        description: string
+        required: boolean
+        custom: boolean
+        options: readonly { value: string; label: string; description: string }[]
+      },
+    ]
+  }): Promise<{ readonly id: string }>
+}
+
+const CARD_FIELD = "choice"
+
+function createCards(ctx: Context): Pick<PluginHost, "showCard"> {
+  const form = (ctx.session as { readonly form?: SessionForms }).form
+  if (typeof form?.create !== "function") return {}
+  return {
+    showCard: async (sessionID, card, signal) => {
+      const { id: formID } = await form.create({
+        sessionID,
+        title: card.title,
+        metadata: { source: PLUGIN_ID },
+        fields: [
+          {
+            key: CARD_FIELD,
+            type: "string",
+            title: card.title,
+            description: card.hint,
+            required: false,
+            custom: false,
+            options: card.options.map((option) => ({ ...option })),
+          },
+        ],
+      })
+      const wait = async (): Promise<string | undefined> => {
+        const events = ctx.event.subscribe({ types: ["form.replied", "form.cancelled"], signal })
+        for await (const event of events) {
+          if (event.data.id !== formID) continue
+          const value = event.type === "form.replied" ? event.data.answer[CARD_FIELD] : undefined
+          return typeof value === "string" ? value : undefined
+        }
+        return undefined
+      }
+      // Aborted when the plugin is unloaded: treat it like a closed card.
+      return { answer: wait().catch((error: unknown) => (signal.aborted ? undefined : Promise.reject(error as Error))) }
+    },
+  }
+}
+
 export function createHost(ctx: Context): PluginHost {
   return {
+    ...createCards(ctx),
     location: {
       directory: ctx.location.directory,
       projectDirectory: ctx.location.project.directory,
